@@ -62,7 +62,7 @@ async function answer(req){
   return reply(req.url,'','text/plain',404);
  }
  const g=GAMES[current];
- if(/^load(\.php)?$/.test(path))return reply(req.url,`zone=pub&w1=http://${CDN}/zones/pub/${g.gid}/widget.swf&w2=http://${API}`,'application/x-www-form-urlencoded');
+ if(/^load(\.php)?$/.test(path))return reply(req.url,`zone=pub&w1=http://${CDN}/zones/pub/${g.gid}/widget.swf?s=1&w2=http://${API}`,'application/x-www-form-urlencoded');
  if(/session\/setup/.test(path))return reply(req.url,JSON.stringify({result:1,pid:'-1',pname:'',gname:g.code,gtype:'sp',dmode:'',mplayers:'1',friends:'',pd:await getSave(current)||'',awards:'',stats:'',ls:'',host:CDN,seed:Math.floor(Math.random()*999999),port:9339,server:'',lobby:'lobby',zone:'pub',ext:'',menu:'',wv:1,r:0,pms:'0',lr:'cc',swfs:{base:`http://${CDN}/zones/pub`,stinger:'/stingers/ccblocks.swf',dev:'',ad:'',adid:'',splash:`/${g.gid}/${g.file}bg`,game:`/${g.gid}/${g.file}`,stingerv:0,devv:0,splashv:1,gamev:g.ver},as:'',netcode:'1',urr:0,ss:`http://${API}`}),'application/json');
  return reply(req.url,'{"result":1}','application/json');
 }
@@ -88,7 +88,7 @@ $('file').onchange=async e=>{const f=[...e.target.files];e.target.value='';try{a
 let player=null,ruffle=null,view={z:1,x:0,y:0,tall:false,pan:false};
 const loadRuffle=()=>ruffle||(ruffle=new Promise((ok,no)=>{
  window.RufflePlayer=window.RufflePlayer||{};
- window.RufflePlayer.config={publicPath:new URL('ruffle/',location.href).href,polyfills:false,autoplay:'on',unmuteOverlay:'hidden',splashScreen:false,letterbox:'off',contextMenu:'off',upgradeToHttps:false,openUrlMode:'deny',warnOnUnsupportedContent:false,logLevel:'warn'};
+ window.RufflePlayer.config={publicPath:new URL('ruffle/',location.href).href,polyfills:false,autoplay:'on',unmuteOverlay:'hidden',splashScreen:false,letterbox:'off',scale:'showAll',forceScale:true,contextMenu:'off',upgradeToHttps:false,openUrlMode:'deny',warnOnUnsupportedContent:false,logLevel:'warn'};
  const s=document.createElement('script');s.src='ruffle/ruffle.js';s.onload=()=>ok(window.RufflePlayer.newest());s.onerror=()=>{ruffle=null;no(Error('The Flash player did not load.'))};document.head.append(s)}));
 async function launch(id){
  current=id;log.length=0;say('Starting…');
@@ -139,4 +139,4 @@ function drawKeys(list){$('keys').textContent='';for(const[label,k,code]of list)
 drawKeys(KEYS);$('bKeys').hidden=!KEYS.length;
 home();
 if(/iPhone|iPad/.test(navigator.userAgent)&&!navigator.standalone)say('First tap Share, then Add to Home Screen. Open it from there, then add the zips.');
-if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(e=>say('Offline copy failed: '+e.message));navigator.serviceWorker.ready.then(()=>{if(!$('status').textContent)say('Ready for offline use.')})}
+if('serviceWorker'in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(e=>say('Offline copy failed: '+e.message));const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&$('play').hidden)location.reload()});navigator.serviceWorker.ready.then(()=>{if(!$('status').textContent)say('Ready for offline use.')})}
