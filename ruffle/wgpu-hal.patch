@@ -1,0 +1,354 @@
+diff --git a/src/gles/adapter.rs b/src/gles/adapter.rs
+index 806f556..0812229 100644
+--- a/src/gles/adapter.rs
++++ b/src/gles/adapter.rs
+@@ -1028,6 +1028,7 @@ impl crate::Adapter for super::Adapter {
+                 temp_query_results: Mutex::new(Vec::new()),
+                 draw_buffer_count: AtomicU8::new(1),
+                 current_index_buffer: Mutex::new(None),
++                mip_levels: Mutex::default(),
+             },
+         })
+     }
+diff --git a/src/gles/mod.rs b/src/gles/mod.rs
+index b56a851..2397ff1 100644
+--- a/src/gles/mod.rs
++++ b/src/gles/mod.rs
+@@ -95,6 +95,7 @@ mod conv;
+ mod device;
+ mod fence;
+ mod queue;
++mod repeats;
+ 
+ pub use fence::Fence;
+ 
+@@ -329,6 +330,8 @@ pub struct Queue {
+     temp_query_results: Mutex<Vec<u64>>,
+     draw_buffer_count: AtomicU8,
+     current_index_buffer: Mutex<Option<glow::Buffer>>,
++    /// The mip levels each texture was last limited to, which it remembers by itself.
++    mip_levels: Mutex<FastHashMap<glow::Texture, (u32, u32)>>,
+ }
+ 
+ impl Drop for Queue {
+diff --git a/src/gles/queue.rs b/src/gles/queue.rs
+index 5ce0cac..28d9217 100644
+--- a/src/gles/queue.rs
++++ b/src/gles/queue.rs
+@@ -183,6 +183,7 @@ impl super::Queue {
+         command: &C,
+         #[cfg_attr(target_arch = "wasm32", allow(unused))] data_bytes: &[u8],
+         queries: &[glow::Query],
++        repeats: &mut super::repeats::Repeats,
+     ) {
+         match *command {
+             C::Draw {
+@@ -209,8 +210,11 @@ impl super::Queue {
+                         )
+                     }
+                 } else {
+-                    unsafe {
+-                        gl.uniform_1_u32(first_instance_location.as_ref(), first_instance);
++                    // Without a location this does nothing.
++                    if first_instance_location.is_some() {
++                        unsafe {
++                            gl.uniform_1_u32(first_instance_location.as_ref(), first_instance);
++                        }
+                     }
+ 
+                     // Don't use `gl.draw_arrays` for `instance_count == 1`.
+@@ -254,7 +258,11 @@ impl super::Queue {
+                         )
+                     }
+                 } else {
+-                    unsafe { gl.uniform_1_u32(first_instance_location.as_ref(), first_instance) };
++                    if first_instance_location.is_some() {
++                        unsafe {
++                            gl.uniform_1_u32(first_instance_location.as_ref(), first_instance)
++                        };
++                    }
+ 
+                     if base_vertex == 0 {
+                         unsafe {
+@@ -1314,7 +1322,9 @@ impl super::Queue {
+                 attribute_desc: ref vat,
+             } => {
+                 unsafe { gl.bind_buffer(glow::ARRAY_BUFFER, buffer) };
+-                unsafe { gl.enable_vertex_attrib_array(vat.location) };
++                if repeats.enable_attribute(vat.location) {
++                    unsafe { gl.enable_vertex_attrib_array(vat.location) };
++                }
+ 
+                 if buffer.is_none() {
+                     match vat.format_desc.attrib_kind {
+@@ -1362,7 +1372,10 @@ impl super::Queue {
+                             )
+                         },
+                     }
+-                    unsafe { gl.vertex_attrib_divisor(vat.location, buffer_desc.step as u32) };
++                    let divisor = buffer_desc.step as u32;
++                    if repeats.set_divisor(vat.location, divisor) {
++                        unsafe { gl.vertex_attrib_divisor(vat.location, divisor) };
++                    }
+                 }
+             }
+             C::UnsetVertexAttribute(location) => {
+@@ -1541,16 +1554,18 @@ impl super::Queue {
+                 unsafe { gl.active_texture(glow::TEXTURE0 + slot) };
+                 unsafe { gl.bind_texture(target, Some(texture)) };
+ 
+-                unsafe {
+-                    gl.tex_parameter_i32(target, glow::TEXTURE_BASE_LEVEL, mip_levels.start as i32)
+-                };
+-                unsafe {
+-                    gl.tex_parameter_i32(
+-                        target,
+-                        glow::TEXTURE_MAX_LEVEL,
+-                        (mip_levels.end - 1) as i32,
+-                    )
+-                };
++                if repeats.limit_mip_levels(texture, (mip_levels.start, mip_levels.end)) {
++                    unsafe {
++                        gl.tex_parameter_i32(target, glow::TEXTURE_BASE_LEVEL, mip_levels.start as i32)
++                    };
++                    unsafe {
++                        gl.tex_parameter_i32(
++                            target,
++                            glow::TEXTURE_MAX_LEVEL,
++                            (mip_levels.end - 1) as i32,
++                        )
++                    };
++                }
+ 
+                 let version = gl.version();
+                 let is_min_es_3_1 = version.is_embedded && (version.major, version.minor) >= (3, 1);
+@@ -1891,10 +1906,32 @@ impl crate::Queue for super::Queue {
+                 }
+             }
+ 
++            let mut repeats = super::repeats::Repeats::default();
++            // Names of textures are only unique forever on the web.
++            if cfg!(webgl) {
++                repeats.mip_levels = core::mem::take(&mut *self.mip_levels.lock());
++                if repeats.mip_levels.len() > 4096 {
++                    // Most of these are gone by now.
++                    repeats.mip_levels.clear();
++                }
++            }
+             for command in cmd_buf.commands.iter() {
+-                unsafe { self.process(gl, command, &cmd_buf.data_bytes, &cmd_buf.queries) };
++                if repeats.is_repeat(command) {
++                    continue;
++                }
++                unsafe {
++                    self.process(
++                        gl,
++                        command,
++                        &cmd_buf.data_bytes,
++                        &cmd_buf.queries,
++                        &mut repeats,
++                    )
++                };
+             }
+ 
++            *self.mip_levels.lock() = repeats.mip_levels;
++
+             if cmd_buf.label.is_some()
+                 && self
+                     .shared
+diff --git a/src/gles/repeats.rs b/src/gles/repeats.rs
+new file mode 100644
+index 0000000..2b1af82
+--- /dev/null
++++ b/src/gles/repeats.rs
+@@ -0,0 +1,190 @@
++//! Finds commands that would set GL state to what it already is.
++//!
++//! Every pipeline or bind group change makes the encoder send all of its state again. On the web
++//! each GL call is expensive, so the queue leaves out the ones that change nothing.
++
++use super::{AttributeDesc, Command as C, VertexBufferDesc};
++use alloc::vec::Vec;
++use core::mem::replace;
++
++/// What is known about the GL state while one command buffer runs. `None` means unknown.
++#[derive(Default)]
++pub(super) struct Repeats {
++    program: Option<glow::Program>,
++    primitive: Option<super::PrimitiveState>,
++    color_target: Option<super::ColorTargetDesc>,
++    depth: Option<(u32, bool)>,
++    depth_stencil: Option<crate::FormatAspects>,
++    alpha_to_coverage: Option<bool>,
++    stencil_func: Option<(u32, u32, u32)>,
++    stencil_ops: Option<(u32, super::StencilOps)>,
++    index_buffer: Option<glow::Buffer>,
++    /// By target and slot.
++    buffers: Vec<((u32, u32), (glow::Buffer, i32, i32))>,
++    samplers: [Option<Option<glow::Sampler>>; super::MAX_TEXTURE_SLOTS],
++    textures: [Option<(u32, glow::Texture, u32, u32)>; super::MAX_TEXTURE_SLOTS],
++    attributes: [Attribute; super::MAX_VERTEX_ATTRIBUTES],
++    /// The mip levels each texture was last limited to.
++    pub(super) mip_levels: naga::FastHashMap<glow::Texture, (u32, u32)>,
++}
++
++#[derive(Clone, Copy, Default)]
++struct Attribute {
++    enabled: bool,
++    divisor: Option<u32>,
++    pointer: Option<Pointer>,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++struct Pointer {
++    buffer: glow::Buffer,
++    stride: u32,
++    offset: u32,
++    element_count: i32,
++    element_format: u32,
++    is_float: bool,
++}
++
++fn same<T: PartialEq>(known: &mut Option<T>, new: T) -> bool {
++    if known.as_ref() == Some(&new) {
++        return true;
++    }
++    *known = Some(new);
++    false
++}
++
++/// Same as `same`, for state kept separately for front and back faces.
++fn same_faces<T: PartialEq>(known: &mut Option<T>, face: u32, new: T) -> bool {
++    if face == glow::FRONT_AND_BACK {
++        same(known, new)
++    } else {
++        *known = None;
++        false
++    }
++}
++
++impl Repeats {
++    /// Notes the command, and returns whether running it would change nothing.
++    pub(super) fn is_repeat(&mut self, command: &C) -> bool {
++        match *command {
++            C::SetProgram(program) => same(&mut self.program, program),
++            C::SetPrimitive(ref state) => same(&mut self.primitive, state.clone()),
++            C::SetColorTarget {
++                draw_buffer_index: None,
++                ref desc,
++            } => same(&mut self.color_target, desc.clone()),
++            C::SetDepth(ref depth) => same(&mut self.depth, (depth.function, depth.mask)),
++            C::ConfigureDepthStencil(aspects) => same(&mut self.depth_stencil, aspects),
++            C::SetAlphaToCoverage(enabled) => same(&mut self.alpha_to_coverage, enabled),
++            C::SetStencilFunc {
++                face,
++                function,
++                reference,
++                read_mask,
++            } => same_faces(
++                &mut self.stencil_func,
++                face,
++                (function, reference, read_mask),
++            ),
++            C::SetStencilOps {
++                face,
++                write_mask,
++                ref ops,
++            } => same_faces(&mut self.stencil_ops, face, (write_mask, ops.clone())),
++            C::SetIndexBuffer(buffer) => same(&mut self.index_buffer, buffer),
++            C::BindBuffer {
++                target,
++                slot,
++                buffer,
++                offset,
++                size,
++            } => {
++                let new = (buffer, offset, size);
++                match self.buffers.iter_mut().find(|(at, _)| *at == (target, slot)) {
++                    Some((_, known)) => replace(known, new) == new,
++                    None => {
++                        self.buffers.push(((target, slot), new));
++                        false
++                    }
++                }
++            }
++            C::BindSampler(index, sampler) => same(&mut self.samplers[index as usize], sampler),
++            C::BindTexture {
++                slot,
++                texture,
++                target,
++                aspects: _,
++                ref mip_levels,
++            } => {
++                let slot = slot as usize;
++                let new = (target, texture, mip_levels.start, mip_levels.end);
++                if self.textures[slot] == Some(new) {
++                    return true;
++                }
++                for known in &mut self.textures {
++                    // The limits belong to the texture, not to the slot.
++                    if known.is_some_and(|known| known.1 == texture && known != new) {
++                        *known = None;
++                    }
++                }
++                self.textures[slot] = Some(new);
++                false
++            }
++            C::SetVertexAttribute {
++                buffer: Some(buffer),
++                ref buffer_desc,
++                ref attribute_desc,
++            } => {
++                let known = &mut self.attributes[attribute_desc.location as usize];
++                let pointer = same(
++                    &mut known.pointer,
++                    Pointer::new(buffer, buffer_desc, attribute_desc),
++                );
++                pointer && known.enabled && known.divisor == Some(buffer_desc.step as u32)
++            }
++            C::UnsetVertexAttribute(location) => {
++                !replace(&mut self.attributes[location as usize].enabled, false)
++            }
++            C::Draw { .. }
++            | C::DrawIndexed { .. }
++            | C::SetViewport { .. }
++            | C::SetScissor(_)
++            | C::SetBlendConstant(_)
++            | C::SetDepthBias(_)
++            | C::SetPushConstants { .. } => false,
++            // Anything else may bind or change things for its own use.
++            _ => {
++                *self = Self::default();
++                false
++            }
++        }
++    }
++
++    /// Notes that the attribute gets enabled, and returns whether it wasn't yet.
++    pub(super) fn enable_attribute(&mut self, location: u32) -> bool {
++        !replace(&mut self.attributes[location as usize].enabled, true)
++    }
++
++    /// Notes the divisor of the attribute, and returns whether it was a different one.
++    pub(super) fn set_divisor(&mut self, location: u32, divisor: u32) -> bool {
++        !same(&mut self.attributes[location as usize].divisor, divisor)
++    }
++
++    /// Notes the mip levels of the texture, and returns whether they were different ones.
++    pub(super) fn limit_mip_levels(&mut self, texture: glow::Texture, levels: (u32, u32)) -> bool {
++        self.mip_levels.insert(texture, levels) != Some(levels)
++    }
++}
++
++impl Pointer {
++    fn new(buffer: glow::Buffer, buffer_desc: &VertexBufferDesc, desc: &AttributeDesc) -> Self {
++        Self {
++            buffer,
++            stride: buffer_desc.stride,
++            offset: desc.offset,
++            element_count: desc.format_desc.element_count,
++            element_format: desc.format_desc.element_format,
++            is_float: matches!(desc.format_desc.attrib_kind, super::VertexAttribKind::Float),
++        }
++    }
++}

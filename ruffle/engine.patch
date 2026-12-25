@@ -1,15 +1,573 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 235dff114..9e0ebdf3b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6885,8 +6885,6 @@ dependencies = [
+ [[package]]
+ name = "wgpu-hal"
+ version = "27.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5b21cb61c57ee198bc4aff71aeadff4cbb80b927beb912506af9c780d64313ce"
+ dependencies = [
+  "android_system_properties",
+  "arrayvec",
+diff --git a/Cargo.toml b/Cargo.toml
+index 2cd3c619d..177a8b5ac 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -196,3 +196,6 @@ lto = "off"
+ incremental = true
+ # Right between the defaults of 16 and 256, for crate fragment caching.
+ codegen-units = 64
++
++[patch.crates-io]
++wgpu-hal = { path = "vendor/wgpu-hal" }
+diff --git a/core/common/src/avm_string.rs b/core/common/src/avm_string.rs
+index 555568d3c..6f3ba668c 100644
+--- a/core/common/src/avm_string.rs
++++ b/core/common/src/avm_string.rs
+@@ -14,3 +14,4 @@ pub use avm_string::AvmString;
+ pub use common::CommonStrings;
+ pub use context::{HasStringContext, StringContext};
+ pub use interner::{AvmAtom, AvmStringInterner};
++pub use repr::name_hash;
+diff --git a/core/common/src/avm_string/avm_string.rs b/core/common/src/avm_string/avm_string.rs
+index 9cb209c4d..4cf6fbfff 100644
+--- a/core/common/src/avm_string/avm_string.rs
++++ b/core/common/src/avm_string/avm_string.rs
+@@ -59,6 +59,18 @@ impl<'gc> AvmString<'gc> {
+         Gc::as_ref(self.0).as_wstr()
+     }
+ 
++    /// The hash of this string as a property name, ignoring case. Computed once per string.
++    #[inline]
++    pub fn name_hash(&self) -> u64 {
++        self.0.name_hash()
++    }
++
++    /// Where this name was last found in a property map. Only a hint.
++    #[inline]
++    pub fn last_index(&self) -> &std::cell::Cell<u32> {
++        Gc::as_ref(self.0).last_index()
++    }
++
+     pub fn as_interned(&self) -> Option<AvmAtom<'gc>> {
+         if self.0.is_interned() {
+             Some(AvmAtom(self.0))
+diff --git a/core/common/src/avm_string/repr.rs b/core/common/src/avm_string/repr.rs
+index 34e2368ce..7d06c5c55 100644
+--- a/core/common/src/avm_string/repr.rs
++++ b/core/common/src/avm_string/repr.rs
+@@ -1,8 +1,23 @@
+ use gc_arena::{Collect, Gc};
+-use ruffle_wstr::{WStr, WString, panic_on_invalid_length, ptr as wptr, wstr_impl_traits};
++use ruffle_wstr::utils::swf_to_lowercase;
++use ruffle_wstr::{Units, WStr, WString, panic_on_invalid_length, ptr as wptr, wstr_impl_traits};
+ use std::cell::Cell;
+ use std::ops::Deref;
+ 
++/// Hashes a property name, ignoring case. This is FNV-1a over whole code units, so the same text
++/// hashes the same in both representations.
++pub fn name_hash(s: &WStr) -> u64 {
++    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
++    const FNV_PRIME: u64 = 0x0100_0000_01b3;
++    let mix = |hash: u64, unit: u16| (hash ^ u64::from(swf_to_lowercase(unit))).wrapping_mul(FNV_PRIME);
++    match s.units() {
++        Units::Bytes(units) => units
++            .iter()
++            .fold(FNV_OFFSET, |hash, &unit| mix(hash, unit.into())),
++        Units::Wide(units) => units.iter().fold(FNV_OFFSET, |hash, &unit| mix(hash, unit)),
++    }
++}
++
+ /// Internal representation of `AvmAtom`s and (owned) `AvmString`s.
+ ///
+ /// Using this type directly is dangerous, as it can be used to violate
+@@ -28,6 +43,13 @@ pub struct AvmStringRepr<'gc> {
+     // len <= chars_used <= capacity.
+     chars_used: Cell<u32>,
+ 
++    // Cached `name_hash`, or 0 if it wasn't needed yet. The text of a repr never changes.
++    #[collect(require_static)]
++    name_hash: Cell<u64>,
++
++    // Where this name was last found in a property map. Only a hint, see `PropertyMap`.
++    last_index: Cell<u32>,
++
+     // If Some, the string is Dependent. The owner is assumed to be non-dynamic.
+     owner: Option<Gc<'gc, Self>>,
+ }
+@@ -41,6 +63,8 @@ impl<'gc> AvmStringRepr<'gc> {
+             meta,
+             capacity,
+             chars_used: Cell::new(meta.len32()),
++            name_hash: Cell::new(0),
++            last_index: Cell::new(0),
+             owner: None,
+         }
+     }
+@@ -70,6 +94,8 @@ impl<'gc> AvmStringRepr<'gc> {
+             // SAFETY: `&WStr` references always have valid metadata
+             meta: unsafe { wptr::WStrMetadata::of(wstr) },
+             chars_used: Cell::new(0),
++            name_hash: Cell::new(0),
++            last_index: Cell::new(0),
+             capacity: Cell::new(wptr::WStrMetadata::new32(0, interned)),
+         }
+     }
+@@ -166,6 +192,23 @@ impl<'gc> AvmStringRepr<'gc> {
+         unsafe { &*wptr::from_raw_parts(self.ptr, self.meta) }
+     }
+ 
++    /// See `name_hash`.
++    #[inline]
++    pub fn name_hash(&self) -> u64 {
++        let cached = self.name_hash.get();
++        if cached != 0 {
++            return cached;
++        }
++        let hash = name_hash(self.as_wstr());
++        self.name_hash.set(hash);
++        hash
++    }
++
++    #[inline]
++    pub fn last_index(&self) -> &Cell<u32> {
++        &self.last_index
++    }
++
+     pub fn is_interned(&self) -> bool {
+         self.capacity.get().is_wide()
+     }
 diff --git a/core/src/avm1.rs b/core/src/avm1.rs
-index 857fe50dd..f6455c2c8 100644
+index 857fe50dd..06d2eebff 100644
 --- a/core/src/avm1.rs
 +++ b/core/src/avm1.rs
-@@ -36,6 +36,7 @@ pub use function::ExecutionReason;
+@@ -6,6 +6,7 @@ mod test_utils;
+ 
+ #[macro_use]
+ mod function;
++mod known_function;
+ #[macro_use]
+ mod property_decl;
+ 
+@@ -36,9 +37,10 @@ pub use function::ExecutionReason;
  pub use globals::array::ArrayBuilder;
  pub use globals::context_menu::make_context_menu_state;
  pub use globals::sound::start as start_sound;
 +pub use object_reference::CachedMovieClipPath;
  pub use object::{NativeObject, Object, ObjectHandle, ObjectPtr};
  pub use property::Attribute;
- pub use property_map::PropertyMap;
+-pub use property_map::PropertyMap;
++pub use property_map::{HandlerGroup, PropertyMap};
+ use ruffle_common::avm_string::AvmString;
+ use ruffle_wstr::WStr;
+ pub use runtime::Avm1;
+diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
+index 32a6cc849..29c7aac7f 100644
+--- a/core/src/avm1/activation.rs
++++ b/core/src/avm1/activation.rs
+@@ -4,7 +4,7 @@ use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
+ use crate::avm1::property::Attribute;
+ use crate::avm1::runtime::skip_actions;
+ use crate::avm1::scope::{Scope, ScopeClass};
+-use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, scope};
++use crate::avm1::{ArrayBuilder, NativeObject, Object, Value, fscommand, globals, scope};
+ use crate::backend::navigator::{NavigationMethod, Request};
+ use crate::context::UpdateContext;
+ use crate::display_object::{
+@@ -22,6 +22,7 @@ use ruffle_macros::istr;
+ use std::cell::Cell;
+ use std::cmp::min;
+ use std::fmt;
++use swf::avm1::opcode::OpCode;
+ use swf::avm1::read::Reader;
+ use swf::avm1::types::*;
+ use url::form_urlencoded;
+@@ -474,6 +475,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         if reader.get_ref().as_ptr() as usize >= data.as_ref().as_ptr_range().end as usize {
+             //Executing beyond the end of a function constitutes an implicit return.
+             Ok(FrameControl::Return(ReturnType::Implicit))
++        } else if let Some(result) = self.do_common_action(data, reader) {
++            result
+         } else {
+             let action = reader.read_action()?;
+             avm_debug!(
+@@ -588,6 +591,175 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         }
+     }
+ 
++    /// Runs the next action straight from the bytecode if it is one of the common ones, without
++    /// building an `Action` first. Returns `None`, with nothing done, for anything else and for
++    /// anything malformed; `read_action` then deals with it.
++    #[inline(always)]
++    fn do_common_action<'b>(
++        &mut self,
++        data: &'b SwfSlice,
++        reader: &mut Reader<'b>,
++    ) -> Option<Result<FrameControl<'gc>, Error<'gc>>> {
++        let input = reader.get_ref();
++        let opcode = OpCode::from_u8(*input.first()?)?;
++
++        macro_rules! simple {
++            ($action:ident) => {{
++                *reader.get_mut() = &input[1..];
++                self.$action()
++            }};
++        }
++
++        Some(match opcode {
++            OpCode::Push => {
++                let length = usize::from(u16::from_le_bytes([*input.get(1)?, *input.get(2)?]));
++                let values = input.get(3..3 + length)?;
++                if !is_plain_push(values) {
++                    return None;
++                }
++                *reader.get_mut() = &input[3 + length..];
++                // Getting a member mostly comes right after pushing its name.
++                if input.get(3 + length) == Some(&(OpCode::GetMember as u8))
++                    && !std::ptr::eq(reader.get_ref().as_ptr(), data.as_ref().as_ptr_range().end)
++                    && let Some(result) = self.get_member_of_values(values)
++                {
++                    *reader.get_mut() = &input[4 + length..];
++                    return Some(result.map(|value| {
++                        self.stack_push(value);
++                        FrameControl::Continue
++                    }));
++                }
++                self.push_plain_values(values);
++                Ok(FrameControl::Continue)
++            }
++            OpCode::If | OpCode::Jump => {
++                let &[_, 2, 0, low, high, ..] = input else {
++                    return None;
++                };
++                *reader.get_mut() = &input[5..];
++                let offset = i16::from_le_bytes([low, high]);
++                if opcode == OpCode::If {
++                    self.action_if(If { offset }, reader, data)
++                } else {
++                    self.action_jump(Jump { offset }, reader, data)
++                }
++            }
++            OpCode::StoreRegister => {
++                let &[_, 1, 0, register, ..] = input else {
++                    return None;
++                };
++                *reader.get_mut() = &input[4..];
++                // This is how compilers write a plain assignment to a register.
++                if input.get(4) == Some(&(OpCode::Pop as u8))
++                    && !std::ptr::eq(reader.get_ref().as_ptr(), data.as_ref().as_ptr_range().end)
++                {
++                    *reader.get_mut() = &input[5..];
++                    let value = self.context.avm1.pop();
++                    self.set_current_register(register, value);
++                    return Some(Ok(FrameControl::Continue));
++                }
++                self.action_store_register(StoreRegister { register })
++            }
++            OpCode::Add2 => simple!(action_add_2),
++            OpCode::CallFunction => simple!(action_call_function),
++            OpCode::CallMethod => simple!(action_call_method),
++            OpCode::Decrement => simple!(action_decrement),
++            OpCode::DefineLocal => simple!(action_define_local),
++            OpCode::Divide => simple!(action_divide),
++            OpCode::Equals2 => simple!(action_equals_2),
++            OpCode::GetMember => simple!(action_get_member),
++            OpCode::GetVariable => simple!(action_get_variable),
++            OpCode::Greater => simple!(action_greater),
++            OpCode::Increment => simple!(action_increment),
++            OpCode::Less2 => simple!(action_less_2),
++            OpCode::Multiply => simple!(action_multiply),
++            OpCode::NewObject => simple!(action_new_object),
++            OpCode::Not => simple!(action_not),
++            OpCode::Pop => simple!(action_pop),
++            OpCode::PushDuplicate => simple!(action_push_duplicate),
++            OpCode::Return => simple!(action_return),
++            OpCode::SetMember => simple!(action_set_member),
++            OpCode::SetVariable => simple!(action_set_variable),
++            OpCode::Subtract => simple!(action_subtract),
++            _ => return None,
++        })
++    }
++
++    /// Does an `ActionPush` with these values together with the `ActionGetMember` after it, except
++    /// for pushing the result. Returns `None`, with nothing done, if it isn't a plain case.
++    #[inline(always)]
++    fn get_member_of_values(&mut self, values: &[u8]) -> Option<Result<Value<'gc>, Error<'gc>>> {
++        let (object, name) = match *values {
++            [4, register, 8, name] => {
++                let object = self.current_register(register);
++                if let Value::Object(object) = object
++                    && let NativeObject::MovieClip(clip) = object.native_no_super()
++                {
++                    // On the stack this would be a reference to the clip, and that can lead to
++                    // another one after this one was removed.
++                    if self.swf_version() < 6
++                        || clip.avm1_removed()
++                        || !clip.object1().is_some_and(|o| Object::ptr_eq(o, object))
++                    {
++                        return None;
++                    }
++                }
++                (object, name)
++            }
++            [8, name] => (self.context.avm1.peek()?, name),
++            _ => return None,
++        };
++        let name = match self.constant_pool().get(usize::from(name)) {
++            Some(&Value::String(name)) => name,
++            _ => return None,
++        };
++        let object = match object {
++            Value::Object(object) => object,
++            Value::MovieClip(reference) => reference.coerce_to_object(self)?,
++            _ => return None,
++        };
++        if values.len() == 2 {
++            self.context.avm1.pop();
++        }
++        Some(object.get(name, self))
++    }
++
++    /// Pushes the values of an `ActionPush` that passed `is_plain_push`.
++    fn push_plain_values(&mut self, mut values: &[u8]) {
++        while let [kind, rest @ ..] = values {
++            let (value, size) = match (kind, rest) {
++                (1, &[a, b, c, d, ..]) => (f32::from_le_bytes([a, b, c, d]).into(), 4),
++                (2, _) => (Value::Null, 0),
++                (4, &[register, ..]) => (self.current_register(register), 1),
++                (5, &[v, ..]) => ((v != 0).into(), 1),
++                (6, &[a, b, c, d, e, f, g, h, ..]) => {
++                    // The two halves are stored high word first.
++                    (f64::from_le_bytes([e, f, g, h, a, b, c, d]).into(), 8)
++                }
++                (7, &[a, b, c, d, ..]) => (i32::from_le_bytes([a, b, c, d]).into(), 4),
++                (8, &[i, ..]) => (self.constant(i.into()), 1),
++                (9, &[a, b, ..]) => (self.constant(u16::from_le_bytes([a, b])), 2),
++                _ => (Value::Undefined, 0),
++            };
++            self.stack_push(value);
++            values = &rest[size..];
++        }
++    }
++
++    fn constant(&mut self, i: u16) -> Value<'gc> {
++        if let Some(value) = self.constant_pool().get(i as usize) {
++            *value
++        } else {
++            avm_warn!(
++                self,
++                "ActionPush: Constant pool index {} out of range (len = {})",
++                i,
++                self.constant_pool().len()
++            );
++            Value::Undefined
++        }
++    }
++
+     fn stack_push(&mut self, mut value: Value<'gc>) {
+         if let Value::Object(obj) = value {
+             // Note that there currently exists a subtle issue with this logic:
+@@ -1811,19 +1983,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+                 SwfValue::Double(v) => v.into(),
+                 SwfValue::Str(v) => AvmString::new(self.gc(), v.decode(self.encoding())).into(),
+                 SwfValue::Register(v) => self.current_register(v),
+-                SwfValue::ConstantPool(i) => {
+-                    if let Some(value) = self.constant_pool().get(i as usize) {
+-                        *value
+-                    } else {
+-                        avm_warn!(
+-                            self,
+-                            "ActionPush: Constant pool index {} out of range (len = {})",
+-                            i,
+-                            self.constant_pool().len()
+-                        );
+-                        Value::Undefined
+-                    }
+-                }
++                SwfValue::ConstantPool(i) => self.constant(i),
+             };
+             self.stack_push(value); // Needs to handle MovieClipReferences, in case pushing a register
+         }
+@@ -3088,3 +3248,19 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         Ok(FrameControl::Continue)
+     }
+ }
++
++/// Whether these `ActionPush` values are whole, of known kinds, and without inline strings.
++fn is_plain_push(values: &[u8]) -> bool {
++    let mut i = 0;
++    while let Some(&kind) = values.get(i) {
++        i += match kind {
++            2 | 3 => 1,
++            4 | 5 | 8 => 2,
++            9 => 3,
++            1 | 7 => 5,
++            6 => 9,
++            _ => return false,
++        };
++    }
++    i == values.len()
++}
+diff --git a/core/src/avm1/function.rs b/core/src/avm1/function.rs
+index 789323460..0b2fa724e 100644
+--- a/core/src/avm1/function.rs
++++ b/core/src/avm1/function.rs
+@@ -1,5 +1,6 @@
+ //! Code relating to executable functions + calling conventions.
+ 
++use super::known_function::KnownFunction;
+ use super::NativeObject;
+ use crate::avm1::activation::Activation;
+ use crate::avm1::error::Error;
+@@ -85,6 +86,9 @@ pub struct Avm1Function<'gc> {
+     /// The flags that define the preloaded registers of the function.
+     #[collect(require_static)]
+     flags: FunctionFlags,
++
++    /// Set if this function can run without its bytecode.
++    known: Option<KnownFunction<'gc>>,
+ }
+ 
+ impl<'gc> Avm1Function<'gc> {
+@@ -117,7 +121,13 @@ impl<'gc> Avm1Function<'gc> {
+             })
+             .collect();
+ 
++        let known = (swf_version >= 6
++            && swf_function.flags.contains(FunctionFlags::PRELOAD_THIS))
++        .then(|| KnownFunction::recognize(actions.as_ref(), &constant_pool))
++        .flatten();
++
+         Avm1Function {
++            known,
+             swf_version,
+             data: actions,
+             name,
+@@ -293,6 +303,13 @@ impl<'gc> Avm1Function<'gc> {
+             _ => None,
+         };
+ 
++        if let (Some(known), Some(this)) = (&self.known, this_obj)
++            && activation.swf_version() == self.swf_version
++            && let Some(result) = known.call(activation, this)
++        {
++            return Ok(result);
++        }
++
+         let target = activation.target_clip_or_root();
+         let is_closure = activation.swf_version() >= 6;
+ 
+diff --git a/core/src/avm1/known_function.rs b/core/src/avm1/known_function.rs
+new file mode 100644
+index 000000000..8e08085ee
+--- /dev/null
++++ b/core/src/avm1/known_function.rs
+@@ -0,0 +1,103 @@
++//! Runs a few well-known script functions directly instead of step by step.
++//!
++//! Some games keep each of their numbers scrambled, with a second copy to compare against, and
++//! read them through a small getter. In a busy game that getter can be half of all script steps.
++
++use super::{Activation, Object, Value};
++use crate::string::{AvmString, WStr};
++use crate::ecma_conversions::f64_to_wrapping_i32;
++use gc_arena::Collect;
++
++/// The code of this function up to its first `return`, with 255 for each constant pool index:
++///
++/// ```text
++/// function GetNum() {
++///     var a = this._o.x ^ this._o.s;
++///     var b = (this._o.n ^ this._o.s) - this._o.s * 2;
++///     if (a == b) return a / 1000;
++///     ..
++/// ```
++const GET_NUM: [u8; 118] = [
++    0x96, 4, 0, 4, 1, 8, 255, 0x4e, 0x96, 2, 0, 8, 255, 0x4e, // this._o.x
++    0x96, 4, 0, 4, 1, 8, 255, 0x4e, 0x96, 2, 0, 8, 255, 0x4e, // this._o.s
++    0x62, 0x87, 1, 0, 2, 0x17, // a = x ^ s
++    0x96, 4, 0, 4, 1, 8, 255, 0x4e, 0x96, 2, 0, 8, 255, 0x4e, // this._o.n
++    0x96, 4, 0, 4, 1, 8, 255, 0x4e, 0x96, 2, 0, 8, 255, 0x4e, // this._o.s
++    0x62, // n ^ s
++    0x96, 4, 0, 4, 1, 8, 255, 0x4e, 0x96, 2, 0, 8, 255, 0x4e, // this._o.s
++    0x96, 5, 0, 7, 2, 0, 0, 0, 0x0c, 0x0b, 0x87, 1, 0, 3, 0x17, // b = .. - s * 2
++    0x96, 4, 0, 4, 2, 4, 3, 0x49, 0x12, 0x9d, 2, 0, 17, 0, // if (a == b)
++    0x96, 7, 0, 4, 2, 7, 0xe8, 3, 0, 0, 0x0d, 0x3e, // return a / 1000
++];
++
++/// The names used by a `GET_NUM` function.
++#[derive(Copy, Clone, Collect)]
++#[collect(no_drop)]
++pub struct KnownFunction<'gc> {
++    holder: AvmString<'gc>,
++    value: AvmString<'gc>,
++    copy: AvmString<'gc>,
++    key: AvmString<'gc>,
++}
++
++impl<'gc> KnownFunction<'gc> {
++    /// `code` must be the code of a function that has `this` in its first register.
++    pub fn recognize(code: &[u8], constant_pool: &[Value<'gc>]) -> Option<Self> {
++        let code = code.get(..GET_NUM.len())?;
++        let mut names = Vec::new();
++        for (&byte, &expected) in code.iter().zip(&GET_NUM) {
++            if expected != 255 {
++                if byte != expected {
++                    return None;
++                }
++            } else if let Some(&Value::String(name)) = constant_pool.get(usize::from(byte)) {
++                // Names of built-in properties start with an underscore too, but only display
++                // objects have those.
++                names.push(name);
++            } else {
++                return None;
++            }
++        }
++
++        let &[o1, x, o2, s1, o3, n, o4, s2, o5, s3] = names.as_slice() else {
++            return None;
++        };
++        let same = |a: AvmString<'gc>, b: AvmString<'gc>| -> bool {
++            let (a, b): (&WStr, &WStr) = (a.as_wstr(), b.as_wstr());
++            a == b
++        };
++        if [o2, o3, o4, o5].into_iter().all(|o| same(o, o1))
++            && [s2, s3].into_iter().all(|s| same(s, s1))
++        {
++            Some(Self {
++                holder: o1,
++                value: x,
++                copy: n,
++                key: s1,
++            })
++        } else {
++            None
++        }
++    }
++
++    /// Returns `None` if anything is out of the ordinary, in which case the script has to run.
++    /// Nothing was done then, and nothing here can be noticed by a script.
++    pub fn call(
++        &self,
++        activation: &Activation<'_, 'gc>,
++        this: Object<'gc>,
++    ) -> Option<Value<'gc>> {
++        let Value::Object(holder) = this.own_plain_value(self.holder, activation)? else {
++            return None;
++        };
++        let number = |name| match holder.own_plain_value(name, activation) {
++            Some(Value::Number(number)) => Some(number),
++            _ => None,
++        };
++        let key = number(self.key)?;
++        let key_bits = f64_to_wrapping_i32(key);
++        let value = f64::from(f64_to_wrapping_i32(number(self.value)?) ^ key_bits);
++        let copy = f64::from(f64_to_wrapping_i32(number(self.copy)?) ^ key_bits) - key * 2.0;
++        (value == copy).then(|| Value::Number(value / 1000.0))
++    }
++}
 diff --git a/core/src/avm1/object.rs b/core/src/avm1/object.rs
 index 12d9df2cc..faa48a175 100644
 --- a/core/src/avm1/object.rs
@@ -32,10 +590,15 @@ index 12d9df2cc..faa48a175 100644
              match result {
                  Err(Error::PropertyRecursionLimit) => {
 diff --git a/core/src/avm1/object/script_object.rs b/core/src/avm1/object/script_object.rs
-index ce623073c..473ce3836 100644
+index ce623073c..11a6e71c4 100644
 --- a/core/src/avm1/object/script_object.rs
 +++ b/core/src/avm1/object/script_object.rs
-@@ -6,7 +6,7 @@ use crate::avm1::property::{Attribute, Property};
+@@ -1,3 +1,4 @@
++use crate::avm1::property_map::HandlerGroup;
+ use crate::avm1::activation::Activation;
+ use crate::avm1::error::Error;
+ use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
+@@ -6,7 +7,7 @@ use crate::avm1::property::{Attribute, Property};
  use crate::avm1::property_map::{Entry, PropertyMap};
  use crate::avm1::{ObjectPtr, Value};
  use crate::context::UpdateContext;
@@ -44,7 +607,7 @@ index ce623073c..473ce3836 100644
  use crate::ecma_conversions::f64_to_wrapping_i32;
  use crate::string::{AvmString, StringContext};
  use core::{fmt, mem};
-@@ -421,6 +421,36 @@ impl<'gc> Object<'gc> {
+@@ -421,6 +422,53 @@ impl<'gc> Object<'gc> {
          }
      }
  
@@ -78,10 +641,27 @@ index ce623073c..473ce3836 100644
 +        }
 +    }
 +
++    /// The value of an ordinary property of this very object. `None` if it doesn't have one, or if
++    /// reading it could be more involved than that.
++    pub(crate) fn own_plain_value(
++        self,
++        name: AvmString<'gc>,
++        activation: &Activation<'_, 'gc>,
++    ) -> Option<Value<'gc>> {
++        self.0
++            .borrow()
++            .properties
++            .get(name, activation.is_case_sensitive())
++            .filter(|property| {
++                property.getter().is_none() && property.allow_swf_version(activation.swf_version())
++            })
++            .map(|property| property.data())
++    }
++
      /// Call a property setter defined on this object.
      ///
      /// Returns the value returned by the setter if the setter was present and
-@@ -563,6 +593,10 @@ impl<'gc> Object<'gc> {
+@@ -563,6 +611,10 @@ impl<'gc> Object<'gc> {
  
          let mut result = Ok(());
  
@@ -92,7 +672,23 @@ index ce623073c..473ce3836 100644
          // We can watch built-in properties (like tabEnabled), so property_id
          // might be 0 in that case.
          // TODO How should we handle this situation? Add some tests.
-@@ -761,6 +795,46 @@ impl<'gc> Object<'gc> {
+@@ -726,7 +778,14 @@ impl<'gc> Object<'gc> {
+             return zuper.proto(activation);
+         }
+ 
+-        self.get_data(istr!("__proto__"), activation)
++        let name = istr!("__proto__");
++        if activation.is_case_sensitive()
++            && let Some(property) = self.0.borrow().properties.get_if_first(name)
++        {
++            return property.data();
++        }
++
++        self.get_data(name, activation)
+     }
+ 
+     /// Retrieve the `prototype` of this object, as if it was a function.
+@@ -761,6 +820,83 @@ impl<'gc> Object<'gc> {
          dobj.is_some_and(|o| stage_object::has_display_object_property(o, activation, name))
      }
  
@@ -136,11 +732,83 @@ index ce623073c..473ce3836 100644
 +            .is_some_and(|c| c.has_child_named(names, case_sensitive))
 +    }
 +
++    /// Whether this object or its prototypes have a property with one of these names, children of
++    /// clips aside. This gets asked for every clip again and again, so it goes without an
++    /// `Activation`. Returns `None` in cases that need one.
++    pub(crate) fn has_handler(
++        self,
++        group: HandlerGroup,
++        names: &[AvmString<'gc>],
++        proto_name: AvmString<'gc>,
++        case_sensitive: bool,
++    ) -> Option<bool> {
++        let mut object = self;
++        for depth in 0..255 {
++            let read = object.0.borrow();
++            if matches!(read.native, NativeObject::Super(_))
++                || (depth > 0 && read.native.as_display_object().is_some())
++            {
++                return None;
++            }
++            if read.properties.has_handler(group, names, case_sensitive) {
++                return Some(true);
++            }
++            let proto = match read.properties.get_if_first(proto_name) {
++                Some(property) => property,
++                None => match read.properties.get(proto_name, case_sensitive) {
++                    Some(property) => property,
++                    None => return Some(false),
++                },
++            };
++            let Value::Object(next) = proto.data() else {
++                return Some(false);
++            };
++            drop(read);
++            object = next;
++        }
++        None
++    }
++
      /// Checks if the object has a given named property on itself (and not,
      /// say, the object's prototype or superclass)
      pub fn has_own_property(
+@@ -885,7 +1021,7 @@ impl<'gc> Object<'gc> {
+         write.interfaces.get_or_insert(iface_list);
+     }
+ 
+-    pub(super) fn native_no_super(self) -> NativeObject<'gc> {
++    pub(crate) fn native_no_super(self) -> NativeObject<'gc> {
+         self.0.borrow().native
+     }
+ 
+diff --git a/core/src/avm1/object/stage_object.rs b/core/src/avm1/object/stage_object.rs
+index 0ac906701..1d18b3724 100644
+--- a/core/src/avm1/object/stage_object.rs
++++ b/core/src/avm1/object/stage_object.rs
+@@ -6,6 +6,7 @@ use crate::avm1::activation::Activation;
+ use crate::avm1::clamp::Clamp;
+ use crate::avm1::error::Error;
+ use crate::avm1::property_map::PropertyMap;
++use crate::display_object::child_names;
+ use crate::display_object::{
+     DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
+ };
+@@ -30,9 +31,10 @@ pub fn get_property<'gc>(
+     }
+ 
+     // 2) Child display objects with the given instance name
+-    if let Some(child) = dobj
+-        .as_container()
+-        .and_then(|o| o.child_by_name(&name, activation.is_case_sensitive()))
++    if child_names::may_contain(name.name_hash())
++        && let Some(child) = dobj
++            .as_container()
++            .and_then(|o| o.child_by_name(&name, activation.is_case_sensitive()))
+     {
+         let value = child
+             .object1()
 diff --git a/core/src/avm1/object_reference.rs b/core/src/avm1/object_reference.rs
-index 4bf808510..4b7a9eb5b 100644
+index 4bf808510..6d2d73581 100644
 --- a/core/src/avm1/object_reference.rs
 +++ b/core/src/avm1/object_reference.rs
 @@ -1,6 +1,6 @@
@@ -151,7 +819,7 @@ index 4bf808510..4b7a9eb5b 100644
      string::{AvmString, WStr, WString},
  };
  use gc_arena::lock::Lock;
-@@ -47,6 +47,42 @@ impl<'gc> MovieClipPath<'gc> {
+@@ -47,6 +47,53 @@ impl<'gc> MovieClipPath<'gc> {
      }
  }
  
@@ -162,6 +830,9 @@ index 4bf808510..4b7a9eb5b 100644
 +    parent: Option<Gc<'gc, MovieClipPath<'gc>>>,
 +    name: Option<AvmString<'gc>>,
 +    path: Gc<'gc, MovieClipPath<'gc>>,
++
++    /// The last reference made with this path. Scripts push the same clips over and over.
++    reference: Option<MovieClipReference<'gc>>,
 +}
 +
 +impl<'gc> CachedMovieClipPath<'gc> {
@@ -186,7 +857,15 @@ index 4bf808510..4b7a9eb5b 100644
 +        }
 +
 +        let path = Gc::new(mc, MovieClipPath::new_from_path(mc, clip.path()));
-+        clip.set_cached_avm1_path(mc, Self { parent, name, path });
++        clip.set_cached_avm1_path(
++            mc,
++            Self {
++                parent,
++                name,
++                path,
++                reference: None,
++            },
++        );
 +        Some(path)
 +    }
 +}
@@ -194,7 +873,7 @@ index 4bf808510..4b7a9eb5b 100644
  /// Represents a reference to a movie clip in AVM1
  /// This consists of a string path which will be resolved to a target value when used
  /// This also handles caching to maintain performance
-@@ -58,7 +94,7 @@ pub struct MovieClipReference<'gc>(Gc<'gc, MovieClipReferenceData<'gc>>);
+@@ -58,7 +105,7 @@ pub struct MovieClipReference<'gc>(Gc<'gc, MovieClipReferenceData<'gc>>);
  #[collect(no_drop)]
  struct MovieClipReferenceData<'gc> {
      /// The path to the target clip
@@ -203,17 +882,42 @@ index 4bf808510..4b7a9eb5b 100644
  
      /// A weak reference to the target stage object that `path` points to
      /// This is used for fast-path resolving when possible, as well as for re-generating `path` (in the case the target object is renamed)
-@@ -74,17 +110,26 @@ impl<'gc> MovieClipReference<'gc> {
+@@ -74,17 +121,51 @@ impl<'gc> MovieClipReference<'gc> {
          // We can't use as_display_object here as we explicitly don't want to convert `SuperObjects`
          let display_object = object.as_display_object_no_super()?;
          let (path, cached) = if let DisplayObject::MovieClip(mc) = display_object {
 -            (mc.path(), display_object.object1()?)
 +            let cached = display_object.object1()?;
-+            let path = CachedMovieClipPath::get(activation.gc(), mc).unwrap_or_else(|| {
-+                let path = MovieClipPath::new_from_path(activation.gc(), mc.path());
-+                Gc::new(activation.gc(), path)
-+            });
-+            (path, cached)
++            if let Some(path) = CachedMovieClipPath::get(activation.gc(), mc) {
++                let known = mc.cached_avm1_path()?;
++                // A reference that lost its object resolves by path from then on, so it can't
++                // stand in for a new one.
++                if let Some(reference) = known.reference
++                    && let Some(object) = reference.0.cached_object.get()
++                    && object.upgrade(activation.gc()).is_some_and(|o| Object::ptr_eq(o, cached))
++                {
++                    return Some(reference);
++                }
++
++                let reference = Self(Gc::new(
++                    activation.gc(),
++                    MovieClipReferenceData {
++                        path,
++                        cached_object: Some(cached.as_weak()).into(),
++                    },
++                ));
++                let reference_known = Some(reference);
++                mc.set_cached_avm1_path(
++                    activation.gc(),
++                    CachedMovieClipPath {
++                        reference: reference_known,
++                        ..known
++                    },
++                );
++                return Some(reference);
++            }
++            let path = MovieClipPath::new_from_path(activation.gc(), mc.path());
++            (Gc::new(activation.gc(), path), cached)
          } else if activation.swf_version() <= 5 {
              let display_object = Self::process_swf5_references(activation, display_object)?;
  
@@ -233,7 +937,7 @@ index 4bf808510..4b7a9eb5b 100644
              cached_object: Some(cached.as_weak()).into(),
          };
          Some(Self(Gc::new(activation.gc(), mc_ref)))
-@@ -92,7 +137,7 @@ impl<'gc> MovieClipReference<'gc> {
+@@ -92,7 +173,7 @@ impl<'gc> MovieClipReference<'gc> {
  
      pub fn from_path(gc: &'gc Mutation<'gc>, path: &WStr) -> Self {
          let mc_ref = MovieClipReferenceData {
@@ -243,23 +947,24 @@ index 4bf808510..4b7a9eb5b 100644
          };
          Self(Gc::new(gc, mc_ref))
 diff --git a/core/src/avm1/property_map.rs b/core/src/avm1/property_map.rs
-index 74fbe1760..6f04cf82f 100644
+index 74fbe1760..25e454b2c 100644
 --- a/core/src/avm1/property_map.rs
 +++ b/core/src/avm1/property_map.rs
-@@ -4,13 +4,35 @@
+@@ -4,79 +4,197 @@
  //! the insertion order of properties, which is necessary for accurate
  //! enumeration order.
  
 -use crate::string::{AvmString, WStr, utils as string_utils};
 -use fnv::FnvBuildHasher;
-+use crate::string::{AvmString, Units, WStr, utils as string_utils};
++use crate::string::{AvmString, WStr, name_hash};
  use gc_arena::Collect;
  use indexmap::{Equivalent, IndexMap};
 -use std::hash::{Hash, Hasher};
++use std::cell::Cell;
 +use std::hash::{BuildHasherDefault, Hash, Hasher};
  
 -type FnvIndexMap<K, V> = IndexMap<K, V, FnvBuildHasher>;
-+/// Passes on the hash made by `swf_hash_string_ignore_case`, which is already well mixed.
++/// Passes on the hash made by `name_hash`, which is already well mixed.
 +#[derive(Default)]
 +struct NameHasher(u64);
 +
@@ -270,7 +975,7 @@ index 74fbe1760..6f04cf82f 100644
 +
 +    fn write(&mut self, bytes: &[u8]) {
 +        for &b in bytes {
-+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(FNV_PRIME);
++            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
 +        }
 +    }
 +
@@ -279,48 +984,1220 @@ index 74fbe1760..6f04cf82f 100644
 +    }
 +}
 +
-+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-+const FNV_PRIME: u64 = 0x0100_0000_01b3;
-+
 +type FnvIndexMap<K, V> = IndexMap<K, V, BuildHasherDefault<NameHasher>>;
- 
- /// A map from property names to values.
- #[derive(Default, Clone, Debug, Collect)]
-@@ -22,6 +44,10 @@ impl<'gc, V> PropertyMap<'gc, V> {
-         Self(FnvIndexMap::default())
-     }
- 
-+    pub fn is_empty(&self) -> bool {
-+        self.0.is_empty()
++
++/// Something that can be looked up in a `PropertyMap`.
++pub trait NameKey {
++    fn as_name(&self) -> &WStr;
++    fn name_hash(&self) -> u64;
++
++    /// Where the name was last found, for names that can remember it.
++    fn last_index(&self) -> Option<&Cell<u32>> {
++        None
++    }
++}
++
++impl NameKey for AvmString<'_> {
++    fn as_name(&self) -> &WStr {
++        self.as_wstr()
 +    }
 +
-     pub fn contains_key<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> bool {
-         if case_sensitive {
-             self.0.contains_key(&CaseSensitive(key.as_ref()))
-@@ -196,7 +222,15 @@ impl Hash for PropertyName<'_> {
++    fn name_hash(&self) -> u64 {
++        AvmString::name_hash(self)
++    }
++
++    fn last_index(&self) -> Option<&Cell<u32>> {
++        Some(AvmString::last_index(self))
++    }
++}
++
++impl NameKey for &WStr {
++    fn as_name(&self) -> &WStr {
++        self
++    }
++
++    fn name_hash(&self) -> u64 {
++        name_hash(self)
++    }
++}
+ 
+ /// A map from property names to values.
+-#[derive(Default, Clone, Debug, Collect)]
++#[derive(Clone, Debug, Collect)]
+ #[collect(no_drop)]
+-pub struct PropertyMap<'gc, V>(FnvIndexMap<PropertyName<'gc>, V>);
++pub struct PropertyMap<'gc, V> {
++    map: FnvIndexMap<PropertyName<'gc>, V>,
++
++    /// One bit for every name that was ever added. Most lookups are for names that are not here,
++    /// because they go up the prototype chain, and this answers nearly all of those.
++    seen: u64,
++
++    /// The `HandlerGroup`s that were looked for and that this has none of.
++    #[collect(require_static)]
++    without: Cell<u8>,
++}
++
++/// Names of event handlers that get looked for all the time, on every clip.
++#[derive(Clone, Copy)]
++pub enum HandlerGroup {
++    Button = 1,
++    MouseMove = 2,
++    EnterFrame = 4,
++}
++
++impl<V> Default for PropertyMap<'_, V> {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++fn seen_bit(name_hash: u64) -> u64 {
++    1 << ((name_hash ^ (name_hash >> 32)) & 63)
++}
+ 
+ impl<'gc, V> PropertyMap<'gc, V> {
+     pub fn new() -> Self {
+-        Self(FnvIndexMap::default())
++        Self {
++            map: FnvIndexMap::default(),
++            seen: 0,
++            without: Cell::new(0),
++        }
+     }
+ 
+-    pub fn contains_key<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> bool {
+-        if case_sensitive {
+-            self.0.contains_key(&CaseSensitive(key.as_ref()))
+-        } else {
+-            self.0.contains_key(&CaseInsensitive(key.as_ref()))
++    pub fn is_empty(&self) -> bool {
++        self.map.is_empty()
++    }
++
++    #[inline]
++    fn find<T: NameKey>(&self, key: &T, case_sensitive: bool) -> Option<usize> {
++        let hash = key.name_hash();
++        if self.seen & seen_bit(hash) == 0 {
++            return None;
++        }
++        if !case_sensitive {
++            return self.map.get_index_of(&CaseInsensitive(key));
++        }
++
++        // Objects of the same class mostly have their properties in the same order.
++        if let Some(last) = key.last_index()
++            && let Some((found, _)) = self.map.get_index(last.get() as usize)
++            && (std::ptr::eq(found.0.as_wstr(), key.as_name())
++                || (found.0.name_hash() == hash && found.0.as_wstr() == key.as_name()))
++        {
++            return Some(last.get() as usize);
+         }
++
++        let index = self.map.get_index_of(&CaseSensitive(key))?;
++        if let Some(last) = key.last_index() {
++            last.set(index as u32);
++        }
++        Some(index)
++    }
++
++    pub fn contains_key<T: NameKey>(&self, key: T, case_sensitive: bool) -> bool {
++        self.find(&key, case_sensitive).is_some()
++    }
++
++    /// Whether this has any of these names, which must be all names of the group.
++    pub fn has_handler(
++        &self,
++        group: HandlerGroup,
++        names: &[AvmString<'gc>],
++        case_sensitive: bool,
++    ) -> bool {
++        // Ignoring case can only find more, so this holds either way once it does for that.
++        if self.without.get() & group as u8 != 0 {
++            return false;
++        }
++        if names.iter().any(|&name| self.contains_key(name, false)) {
++            return names.iter().any(|&name| self.contains_key(name, case_sensitive));
++        }
++        self.without.set(self.without.get() | group as u8);
++        false
+     }
+ 
+     pub fn entry<'a>(&'a mut self, key: AvmString<'gc>, case_sensitive: bool) -> Entry<'gc, 'a, V> {
+-        if case_sensitive {
+-            match self.0.get_index_of(&CaseSensitive(key.as_ref())) {
+-                Some(index) => Entry::Occupied(OccupiedEntry {
+-                    map: &mut self.0,
+-                    index,
+-                }),
+-                None => Entry::Vacant(VacantEntry {
+-                    map: &mut self.0,
+-                    key,
+-                }),
+-            }
+-        } else {
+-            match self.0.get_index_of(&CaseInsensitive(key.as_ref())) {
+-                Some(index) => Entry::Occupied(OccupiedEntry {
+-                    map: &mut self.0,
+-                    index,
+-                }),
+-                None => Entry::Vacant(VacantEntry {
+-                    map: &mut self.0,
+-                    key,
+-                }),
+-            }
++        match self.find(&key, case_sensitive) {
++            Some(index) => Entry::Occupied(OccupiedEntry {
++                map: &mut self.map,
++                index,
++            }),
++            None => Entry::Vacant(VacantEntry { map: self, key }),
+         }
+     }
+ 
+     /// Gets the value for the specified property.
+-    pub fn get<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> Option<&V> {
+-        if case_sensitive {
+-            self.0.get(&CaseSensitive(key.as_ref()))
+-        } else {
+-            self.0.get(&CaseInsensitive(key.as_ref()))
+-        }
++    pub fn get<T: NameKey>(&self, key: T, case_sensitive: bool) -> Option<&V> {
++        let index = self.find(&key, case_sensitive)?;
++        self.map.get_index(index).map(|(_, value)| value)
++    }
++
++    /// Gets the value of the first property if its key is this very string. Cheap, and enough to
++    /// find `__proto__` on most objects, where it is added first.
++    pub fn get_if_first(&self, key: AvmString<'gc>) -> Option<&V> {
++        self.map
++            .get_index(0)
++            .filter(|(first, _)| AvmString::ptr_eq(&first.0, &key))
++            .map(|(_, value)| value)
+     }
+ 
+     /// Gets a mutable reference to the value for the specified property.
+-    pub fn get_mut<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<&mut V> {
+-        if case_sensitive {
+-            self.0.get_mut(&CaseSensitive(key.as_ref()))
+-        } else {
+-            self.0.get_mut(&CaseInsensitive(key.as_ref()))
+-        }
++    pub fn get_mut<T: NameKey>(&mut self, key: T, case_sensitive: bool) -> Option<&mut V> {
++        let index = self.find(&key, case_sensitive)?;
++        self.map.get_index_mut(index).map(|(_, value)| value)
+     }
+ 
+     /// Gets a value by index, based on insertion order.
+     pub fn get_index(&self, index: usize) -> Option<&V> {
+-        self.0.get_index(index).map(|(_, v)| v)
++        self.map.get_index(index).map(|(_, v)| v)
+     }
+ 
+     pub fn insert(&mut self, key: AvmString<'gc>, value: V, case_sensitive: bool) -> Option<V> {
+@@ -91,21 +209,18 @@ impl<'gc, V> PropertyMap<'gc, V> {
+ 
+     /// Returns the value tuples in Flash's iteration order (most recently added first).
+     pub fn iter(&self) -> impl Iterator<Item = (AvmString<'gc>, &V)> {
+-        self.0.iter().rev().map(|(k, v)| (k.0, v))
++        self.map.iter().rev().map(|(k, v)| (k.0, v))
+     }
+ 
+     /// Returns the key-value tuples in Flash's iteration order (most recently added first).
+     pub fn iter_mut(&mut self) -> impl Iterator<Item = (AvmString<'gc>, &mut V)> {
+-        self.0.iter_mut().rev().map(|(k, v)| (k.0, v))
++        self.map.iter_mut().rev().map(|(k, v)| (k.0, v))
+     }
+ 
+-    pub fn remove<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<V> {
++    pub fn remove<T: NameKey>(&mut self, key: T, case_sensitive: bool) -> Option<V> {
+         // Note that we must use shift_remove to maintain order in case this object is enumerated.
+-        if case_sensitive {
+-            self.0.shift_remove(&CaseSensitive(key.as_ref()))
+-        } else {
+-            self.0.shift_remove(&CaseInsensitive(key.as_ref()))
+-        }
++        let index = self.find(&key, case_sensitive)?;
++        self.map.shift_remove_index(index).map(|(_, value)| value)
+     }
  }
  
- fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
+@@ -139,44 +254,48 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
+ }
+ 
+ pub struct VacantEntry<'gc, 'a, V> {
+-    map: &'a mut FnvIndexMap<PropertyName<'gc>, V>,
++    map: &'a mut PropertyMap<'gc, V>,
+     key: AvmString<'gc>,
+ }
+ 
+ impl<V> VacantEntry<'_, '_, V> {
+     pub fn insert(self, value: V) {
+-        self.map.insert(PropertyName(self.key), value);
++        self.map.seen |= seen_bit(self.key.name_hash());
++        self.map.without.set(0);
++        self.map.map.insert(PropertyName(self.key), value);
+     }
+ }
+ 
+ /// Wraps a str-like type, causing the hash map to use a case insensitive hash and equality.
+-struct CaseInsensitive<T>(T);
++struct CaseInsensitive<'a, T>(&'a T);
+ 
+-impl Hash for CaseInsensitive<&WStr> {
++impl<T: NameKey> Hash for CaseInsensitive<'_, T> {
+     fn hash<H: Hasher>(&self, state: &mut H) {
+-        swf_hash_string_ignore_case(self.0, state);
++        state.write_u64(self.0.name_hash());
+     }
+ }
+ 
+-impl<'gc> Equivalent<PropertyName<'gc>> for CaseInsensitive<&WStr> {
++impl<'gc, T: NameKey> Equivalent<PropertyName<'gc>> for CaseInsensitive<'_, T> {
+     fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
+-        key.0.eq_ignore_case(self.0)
++        let name = self.0.as_name();
++        std::ptr::eq(key.0.as_wstr(), name) || key.0.eq_ignore_case(name)
+     }
+ }
+ 
+ /// Wraps an str-like type, causing the property map to use a case insensitive hash lookup,
+ /// but case sensitive equality.
+-struct CaseSensitive<T>(T);
++struct CaseSensitive<'a, T>(&'a T);
+ 
+-impl Hash for CaseSensitive<&WStr> {
++impl<T: NameKey> Hash for CaseSensitive<'_, T> {
+     fn hash<H: Hasher>(&self, state: &mut H) {
+-        swf_hash_string_ignore_case(self.0, state);
++        state.write_u64(self.0.name_hash());
+     }
+ }
+ 
+-impl<'gc> Equivalent<PropertyName<'gc>> for CaseSensitive<&WStr> {
++impl<'gc, T: NameKey> Equivalent<PropertyName<'gc>> for CaseSensitive<'_, T> {
+     fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
+-        key.0 == self.0
++        let name = self.0.as_name();
++        std::ptr::eq(key.0.as_wstr(), name) || key.0.as_wstr() == name
+     }
+ }
+ 
+@@ -191,12 +310,7 @@ struct PropertyName<'gc>(AvmString<'gc>);
+ 
+ impl Hash for PropertyName<'_> {
+     fn hash<H: Hasher>(&self, state: &mut H) {
+-        swf_hash_string_ignore_case(self.0.as_ref(), state);
++        state.write_u64(self.0.name_hash());
+     }
+ }
+ 
+-fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
 -    s.iter()
 -        .for_each(|c| string_utils::swf_to_lowercase(c).hash(state));
 -    state.write_u8(0xff);
-+    // FNV-1a over whole code units: the same text must hash the same in both representations.
-+    let mix = |hash: u64, unit: u16| {
-+        (hash ^ u64::from(string_utils::swf_to_lowercase(unit))).wrapping_mul(FNV_PRIME)
-+    };
-+    let hash = match s.units() {
-+        Units::Bytes(units) => units
+-}
+diff --git a/core/src/avm1/runtime.rs b/core/src/avm1/runtime.rs
+index 3bbddf3c6..f05ad245e 100644
+--- a/core/src/avm1/runtime.rs
++++ b/core/src/avm1/runtime.rs
+@@ -1,3 +1,5 @@
++use crate::avm1::property_map::HandlerGroup;
++use ruffle_macros::istr;
+ use crate::avm1::function::ExecutionReason;
+ use crate::avm1::globals::as_broadcaster::BroadcasterFunctions;
+ use crate::avm1::globals::{as_broadcaster, create_globals};
+@@ -302,6 +304,25 @@ impl<'gc> Avm1<'gc> {
+             return;
+         }
+ 
++        // Most clips don't have most handlers.
++        let group = if name == istr!(context, "onEnterFrame") {
++            Some(HandlerGroup::EnterFrame)
++        } else if name == istr!(context, "onMouseMove") {
++            Some(HandlerGroup::MouseMove)
++        } else {
++            None
++        };
++        if let Some(group) = group
++            && obj.has_handler(
++                group,
++                &[name],
++                istr!(context, "__proto__"),
++                Self::is_case_sensitive(active_clip.swf_version()),
++            ) == Some(false)
++        {
++            return;
++        }
++
+         let name_utf8 = &name.to_utf8_lossy();
+         let mut activation =
+             Activation::from_nothing(context, ActivationIdentifier::root(name_utf8), active_clip);
+@@ -380,6 +401,10 @@ impl<'gc> Avm1<'gc> {
+         self.stack.push(value);
+     }
+ 
++    pub fn peek(&self) -> Option<Value<'gc>> {
++        self.stack.last().copied()
++    }
++
+     pub fn pop(&mut self) -> Value<'gc> {
+         let value = self.stack.pop().unwrap_or_else(|| {
+             tracing::warn!("Avm1::pop: Stack underflow");
+diff --git a/core/src/backend/audio/decoders.rs b/core/src/backend/audio/decoders.rs
+index 248848371..e1e72616b 100644
+--- a/core/src/backend/audio/decoders.rs
++++ b/core/src/backend/audio/decoders.rs
+@@ -3,6 +3,7 @@
+ #[cfg(feature = "aac")]
+ mod aac;
+ mod adpcm;
++mod cached;
+ mod g711;
+ #[cfg(feature = "mp3")]
+ mod mp3;
+@@ -11,6 +12,7 @@ mod nellymoser;
+ mod pcm;
+ 
+ pub use adpcm::AdpcmDecoder;
++pub use cached::{CachedDecoder, SampleCache};
+ pub use g711::{G711ALawDecoder, G711MuLawDecoder};
+ #[cfg(feature = "mp3")]
+ pub use mp3::{Mp3Decoder, mp3_metadata};
+diff --git a/core/src/backend/audio/decoders/cached.rs b/core/src/backend/audio/decoders/cached.rs
+new file mode 100644
+index 000000000..4df0ca521
+--- /dev/null
++++ b/core/src/backend/audio/decoders/cached.rs
+@@ -0,0 +1,225 @@
++//! Keeps the decoded samples of short sounds, so that playing one again doesn't decode it again.
++
++use super::{Decoder, Error, SeekableDecoder};
++use std::sync::{Arc, Mutex};
++
++type Frame = [i16; 2];
++
++/// Frames copied out of the shared samples at a time.
++const CHUNK: usize = 1152;
++
++/// The samples a decoder gives from one starting point on, decoded as far as anyone needed yet.
++struct Run {
++    /// `None` to start at the beginning without seeking. Seeking can change the first samples of
++    /// an MP3, so every starting point has its own samples.
++    start: Option<u32>,
++    frames: Vec<Frame>,
++    /// `None` once the end was reached.
++    decoder: Option<Box<dyn SeekableDecoder>>,
++    num_channels: u8,
++    sample_rate: u16,
++}
++
++type SharedRun = Arc<Mutex<Run>>;
++
++/// The decoded samples of one sound.
++#[derive(Clone, Default)]
++pub struct SampleCache(Arc<Mutex<Vec<SharedRun>>>);
++
++impl SampleCache {
++    fn run(
++        &self,
++        start: Option<u32>,
++        make: &dyn Fn() -> Result<Box<dyn SeekableDecoder>, Error>,
++    ) -> Result<SharedRun, Error> {
++        let mut runs = self.0.lock().expect("Cannot be called reentrant");
++        if let Some(run) = runs
 +            .iter()
-+            .fold(FNV_OFFSET, |hash, &unit| mix(hash, unit.into())),
-+        Units::Wide(units) => units.iter().fold(FNV_OFFSET, |hash, &unit| mix(hash, unit)),
-+    };
-+    state.write_u64(hash);
++            .find(|run| run.lock().expect("Cannot be called reentrant").start == start)
++        {
++            return Ok(run.clone());
++        }
++        let mut decoder = make()?;
++        if let Some(start) = start {
++            decoder.seek_to_sample_frame(start);
++        }
++        let run = Arc::new(Mutex::new(Run {
++            start,
++            frames: vec![],
++            num_channels: decoder.num_channels(),
++            sample_rate: decoder.sample_rate(),
++            decoder: Some(decoder),
++        }));
++        runs.push(run.clone());
++        Ok(run)
++    }
++}
++
++type MakeDecoder = Box<dyn Fn() -> Result<Box<dyn SeekableDecoder>, Error> + Send + Sync>;
++
++/// Plays a sound from its `SampleCache`, decoding only what isn't there yet.
++pub struct CachedDecoder {
++    cache: SampleCache,
++    make: MakeDecoder,
++    run: SharedRun,
++    chunk: Vec<Frame>,
++    /// Position in `chunk`.
++    next: usize,
++    /// Position in the run of the end of `chunk`.
++    loaded: usize,
++    num_channels: u8,
++    sample_rate: u16,
++}
++
++impl CachedDecoder {
++    pub fn new(cache: SampleCache, start: Option<u32>, make: MakeDecoder) -> Result<Self, Error> {
++        let run = cache.run(start, &*make)?;
++        let (num_channels, sample_rate) = {
++            let run = run.lock().expect("Cannot be called reentrant");
++            (run.num_channels, run.sample_rate)
++        };
++        Ok(Self {
++            cache,
++            make,
++            run,
++            chunk: vec![],
++            next: 0,
++            loaded: 0,
++            num_channels,
++            sample_rate,
++        })
++    }
++
++    fn load(&mut self) {
++        let mut run = self.run.lock().expect("Cannot be called reentrant");
++        let run = &mut *run;
++        let wanted = self.loaded + CHUNK;
++        while run.frames.len() < wanted
++            && let Some(decoder) = &mut run.decoder
++        {
++            match decoder.next() {
++                Some(frame) => run.frames.push(frame),
++                None => {
++                    run.decoder = None;
++                    run.frames.shrink_to_fit();
++                }
++            }
++        }
++        let end = wanted.min(run.frames.len());
++        self.chunk.clear();
++        self.chunk.extend_from_slice(&run.frames[self.loaded..end]);
++        self.next = 0;
++        self.loaded = end;
++    }
++}
++
++impl Iterator for CachedDecoder {
++    type Item = Frame;
++
++    #[inline]
++    fn next(&mut self) -> Option<Frame> {
++        if self.next >= self.chunk.len() {
++            self.load();
++        }
++        let frame = self.chunk.get(self.next).copied();
++        self.next += 1;
++        frame
++    }
++}
++
++impl Decoder for CachedDecoder {
++    fn num_channels(&self) -> u8 {
++        self.num_channels
++    }
++
++    fn sample_rate(&self) -> u16 {
++        self.sample_rate
++    }
++}
++
++impl SeekableDecoder for CachedDecoder {
++    fn reset(&mut self) {
++        self.seek_to_sample_frame(0);
++    }
++
++    fn seek_to_sample_frame(&mut self, frame: u32) {
++        // The same data already made a decoder once, so this can't fail now.
++        if let Ok(run) = self.cache.run(Some(frame), &*self.make) {
++            self.run = run;
++        }
++        self.chunk.clear();
++        self.next = 0;
++        self.loaded = 0;
++    }
++}
++
++#[cfg(all(test, feature = "mp3"))]
++mod tests {
++    use super::super::Mp3Decoder;
++    use super::*;
++    use std::io::Cursor;
++
++    /// Set `SWF_FILES` to a `;`-separated list to check every MP3 sound in them.
++    #[test]
++    fn cached_samples_are_the_same() {
++        let Ok(files) = std::env::var("SWF_FILES") else {
++            return;
++        };
++        for file in files.split(';') {
++            let data = std::fs::read(file).unwrap();
++            let buf = swf::decompress_swf(&data[..]).unwrap();
++            let swf = swf::parse_swf(&buf).unwrap();
++            let (mut sounds, mut frames) = (0, 0);
++            for tag in &swf.tags {
++                let swf::Tag::DefineSound(sound) = tag else {
++                    continue;
++                };
++                if sound.format.compression != swf::AudioCompression::Mp3 {
++                    continue;
++                }
++                let skip = u32::from(u16::from_le_bytes([sound.data[0], sound.data[1]]));
++                let mp3: Arc<[u8]> = Arc::from(&sound.data[2..]);
++
++                let cache = SampleCache::default();
++                let whole: Vec<_> = Mp3Decoder::new(Cursor::new(mp3.clone())).unwrap().collect();
++                for _ in 0..2 {
++                    let mp3 = mp3.clone();
++                    let make: MakeDecoder =
++                        Box::new(move || Ok(Box::new(Mp3Decoder::new(Cursor::new(mp3.clone()))?)));
++                    let cached = CachedDecoder::new(cache.clone(), None, make).unwrap();
++                    assert!(cached.collect::<Vec<_>>() == whole, "sound {}", sound.id);
++                }
++
++                let cache = SampleCache::default();
++                let new_seekable = {
++                    let mp3 = mp3.clone();
++                    move || Mp3Decoder::new_seekable(Cursor::new(mp3.clone()))
++                };
++                let mut plain = new_seekable().unwrap();
++                let mut cached = CachedDecoder::new(
++                    cache.clone(),
++                    Some(skip),
++                    Box::new(move || Ok(Box::new(new_seekable()?))),
++                )
++                .unwrap();
++                // Played to the end, looped, stopped halfway, and started somewhere else.
++                for (start, len) in [
++                    (skip, usize::MAX),
++                    (skip, usize::MAX),
++                    (skip, 1500),
++                    (skip + 3000, usize::MAX),
++                    (skip, usize::MAX),
++                ] {
++                    plain.seek_to_sample_frame(start);
++                    cached.seek_to_sample_frame(start);
++                    let a: Vec<_> = plain.by_ref().take(len).collect();
++                    let b: Vec<_> = cached.by_ref().take(len).collect();
++                    assert!(a == b, "sound {} from {start}", sound.id);
++                }
++                sounds += 1;
++                frames += whole.len();
++            }
++            println!("{file}: {sounds} MP3 sounds, {frames} sample frames, all the same");
++        }
++    }
++}
+diff --git a/core/src/backend/audio/mixer.rs b/core/src/backend/audio/mixer.rs
+index b98eb3f76..4ea4a38fa 100644
+--- a/core/src/backend/audio/mixer.rs
++++ b/core/src/backend/audio/mixer.rs
+@@ -59,6 +59,9 @@ pub struct AudioMixer {
+     /// The currently registered sounds.
+     sounds: SlotMap<SoundHandle, Sound>,
+ 
++    /// How many sample frames the sounds with a `SampleCache` have together.
++    decoded_frames: u32,
++
+     /// The list of actively playing sound instances.
+     sound_instances: Arc<Mutex<SlotMap<SoundInstanceHandle, SoundInstance>>>,
+ 
+@@ -88,6 +91,18 @@ trait Stream: dasp::signal::Signal<Frame = [i16; 2]> + Send + Sync {
+     /// The sample rate of the underlying audio source of this stream. For example, this will return
+     /// 22050 when playing a 22KHz audio file, even if the output rate is 44KHz.
+     fn source_sample_rate(&self) -> u16;
++
++    /// Gets as many of the next frames as there still are, and returns how many that was. Being
++    /// part of each stream type, this only needs one dynamic call for all of them.
++    fn fill(&mut self, frames: &mut [[i16; 2]]) -> usize {
++        for (i, frame) in frames.iter_mut().enumerate() {
++            if self.is_exhausted() {
++                return i;
++            }
++            *frame = self.next();
++        }
++        frames.len()
++    }
  }
+ 
+ /// A stream that wraps a `Decoder`.
+@@ -162,6 +177,9 @@ struct Sound {
+     /// `skip_sample_frames` indicates how many sample frames to skip to bypass the delay.
+     /// This is `0` unless `format.compression` is `AudioCompression::Mp3`.
+     skip_sample_frames: u16,
++
++    /// The decoded samples, if this sound is worth keeping decoded.
++    decoded: Option<decoders::SampleCache>,
+ }
+ 
+ /// An actively playing instance of a sound.
+@@ -243,6 +261,7 @@ impl AudioMixer {
+     pub fn new(num_output_channels: u8, output_sample_rate: u32) -> Self {
+         Self {
+             sounds: SlotMap::with_key(),
++            decoded_frames: 0,
+             sound_instances: Arc::new(Mutex::new(SlotMap::with_key())),
+             volume: Arc::new(RwLock::new(1.0)),
+             num_output_channels,
+@@ -362,7 +381,16 @@ impl AudioMixer {
+         data: Cursor<ArcAsRef>,
+     ) -> Result<Box<dyn Stream>, DecodeError> {
+         // Instantiate a decoder for the compression that the sound data uses.
+-        let decoder = Self::make_seekable_decoder(&sound.format, data)?;
++        let decoder: Box<dyn SeekableDecoder> = if let Some(cache) = &sound.decoded {
++            let format = sound.format.clone();
++            Box::new(decoders::CachedDecoder::new(
++                cache.clone(),
++                Some(u32::from(sound.skip_sample_frames)),
++                Box::new(move || Self::make_seekable_decoder(&format, data.clone())),
++            )?)
++        } else {
++            Self::make_seekable_decoder(&sound.format, data)?
++        };
+ 
+         // Wrap the decoder into an event sound stream (controls looping/envelope)
+         let stream = EventSoundStream::new_with_settings(
+@@ -449,51 +477,67 @@ impl AudioMixer {
+             Sample,
+             frame::{Frame, Stereo},
+         };
+-        use std::ops::DerefMut;
+ 
+         // Adapt the volume for logarithmic hearing.
+         let volume = ((10_f32.powf(81_f32.log10() * volume) - 1.0) / 80.0).to_sample();
+ 
+-        // For each sample, mix the samples from all active sound instances.
+-        for buf_frame in output_buffer
+-            .deref_mut()
+-            .chunks_exact_mut(num_channels.into())
+-        {
+-            let mut output_frame = Stereo::<T::Signed>::EQUILIBRIUM;
++        // Mix in parts that don't go past a point where the peaks get updated. The samples of the
++        // sounds are added up in the same order for each frame, so nothing depends on the size.
++        const PART: usize = 256;
++        let num_channels = usize::from(num_channels);
++        let mut source = [[0i16; 2]; PART];
++        let mut mixed = [Stereo::<T::Signed>::EQUILIBRIUM; PART];
++        while output_buffer.len() >= num_channels {
++            let count = (output_buffer.len() / num_channels)
++                .min(1024 - output_memory.pos % 1024)
++                .min(PART);
++            let (part, rest) = std::mem::take(&mut output_buffer).split_at_mut(count * num_channels);
++            output_buffer = rest;
++            let mixed = &mut mixed[..count];
++            mixed.fill(Stereo::<T::Signed>::EQUILIBRIUM);
++
+             for (_, sound) in sound_instances.iter_mut() {
+-                if sound.active && !sound.stream.is_exhausted() {
+-                    let sound_frame = sound.stream.next();
+-                    let [left_0, left_1] = sound_frame.mul_amp(sound.left_transform);
+-                    let [right_0, right_1] = sound_frame.mul_amp(sound.right_transform);
++                if !sound.active {
++                    continue;
++                }
++                let available = sound.stream.fill(&mut source[..count]);
++                if available < count {
++                    sound.active = false;
++                }
++                let (left, right) = (sound.left_transform, sound.right_transform);
++                let mut range = sound.range;
++                for (sound_frame, output_frame) in source[..available].iter().zip(&mut *mixed) {
++                    let [left_0, left_1] = sound_frame.mul_amp(left);
++                    let [right_0, right_1] = sound_frame.mul_amp(right);
+                     let mut sound_frame: Stereo<T> = [
+                         Sample::add_amp(left_0, left_1).to_sample(),
+                         Sample::add_amp(right_0, right_1).to_sample(),
+                     ];
+                     sound_frame = sound_frame.scale_amp(volume);
+ 
+-                    sound.range.0[0] = sound.range.0[0].min(sound_frame[0].to_sample());
+-                    sound.range.0[1] = sound.range.0[1].min(sound_frame[1].to_sample());
++                    range.0[0] = range.0[0].min(sound_frame[0].to_sample());
++                    range.0[1] = range.0[1].min(sound_frame[1].to_sample());
+ 
+-                    sound.range.1[0] = sound.range.1[0].max(sound_frame[0].to_sample());
+-                    sound.range.1[1] = sound.range.1[1].max(sound_frame[1].to_sample());
++                    range.1[0] = range.1[0].max(sound_frame[0].to_sample());
++                    range.1[1] = range.1[1].max(sound_frame[1].to_sample());
+ 
+-                    output_frame = output_frame.add_amp(sound_frame);
+-                } else {
+-                    sound.active = false;
++                    *output_frame = output_frame.add_amp(sound_frame);
+                 }
++                sound.range = range;
+             }
+ 
+-            output_memory.push([output_frame[0].to_sample(), output_frame[1].to_sample()]);
++            for (buf_frame, output_frame) in part.chunks_exact_mut(num_channels).zip(&*mixed) {
++                output_memory.push([output_frame[0].to_sample(), output_frame[1].to_sample()]);
++                for (buf_sample, output_sample) in buf_frame.iter_mut().zip(output_frame.iter()) {
++                    *buf_sample = *output_sample;
++                }
++            }
+ 
+-            if output_memory.pos == 0 || output_memory.pos == 1024 {
++            if output_memory.pos % 1024 == 0 {
+                 for (_, sound) in sound_instances.iter_mut() {
+                     sound.update_peak();
+                 }
+             }
+-
+-            for (buf_sample, output_sample) in buf_frame.iter_mut().zip(output_frame.iter()) {
+-                *buf_sample = *output_sample;
+-            }
+         }
+ 
+         // Remove all dead sounds.
+@@ -527,10 +571,30 @@ impl AudioMixer {
+             data: Arc::from(data),
+             num_sample_frames: swf_sound.num_samples,
+             skip_sample_frames,
++            decoded: self.cache_for(&swf_sound.format, swf_sound.num_samples),
+         };
+         Ok(self.sounds.insert(sound))
+     }
+ 
++    /// Only short MP3s are kept decoded, and only up to a total size.
++    fn cache_for(
++        &mut self,
++        format: &swf::SoundFormat,
++        num_sample_frames: u32,
++    ) -> Option<decoders::SampleCache> {
++        const MAX_SECONDS: u32 = 8;
++        const MAX_TOTAL_FRAMES: u32 = 3 << 20;
++        let total = self.decoded_frames.saturating_add(num_sample_frames);
++        if format.compression != AudioCompression::Mp3
++            || num_sample_frames > MAX_SECONDS * u32::from(format.sample_rate)
++            || total > MAX_TOTAL_FRAMES
++        {
++            return None;
++        }
++        self.decoded_frames = total;
++        Some(Default::default())
++    }
++
+     /// Registers an external MP3 with the audio mixer.
+     #[cfg(feature = "mp3")]
+     pub fn register_mp3(&mut self, data: &[u8]) -> Result<SoundHandle, DecodeError> {
+@@ -547,6 +611,7 @@ impl AudioMixer {
+             data,
+             num_sample_frames: metadata.num_sample_frames,
+             skip_sample_frames: 0,
++            decoded: None,
+         };
+         Ok(self.sounds.insert(sound))
+     }
+@@ -593,6 +658,20 @@ impl AudioMixer {
+             && settings.envelope.is_none()
+         {
+             // For simple event sounds, use a standard decoder stream.
++            #[cfg(feature = "mp3")]
++            if let Some(cache) = &sound.decoded {
++                let decoder = decoders::CachedDecoder::new(
++                    cache.clone(),
++                    None,
++                    Box::new(move || {
++                        Ok(Box::new(decoders::Mp3Decoder::new(data.clone())?) as Box<_>)
++                    }),
++                )?;
++                Box::new(self.make_resampler(DecoderStream::new(decoder)))
++            } else {
++                self.make_stream_from_simple_event_sound(&sound.format, data)?
++            }
++            #[cfg(not(feature = "mp3"))]
+             self.make_stream_from_simple_event_sound(&sound.format, data)?
+         } else {
+             // For event sounds with envelopes/other properties, wrap it in `EventSoundStream`.
+@@ -767,6 +846,7 @@ impl AudioMixerProxy {
+ 
+ /// A dummy wrapper struct to implement `AsRef<[u8]>` for `Arc<Vec<u8>>`.
+ /// Not having this trait causes problems when trying to use `Cursor<Vec<u8>>`.
++#[derive(Clone)]
+ struct ArcAsRef(Arc<[u8]>);
+ 
+ impl AsRef<[u8]> for ArcAsRef {
+@@ -1169,3 +1249,103 @@ macro_rules! impl_audio_mixer_backend {
+         }
+     };
+ }
++
++#[cfg(test)]
++mod mix_tests {
++    use super::*;
++
++    /// A stream of made up samples that ends at some point.
++    struct Noise(u32, usize);
++
++    impl Stream for Noise {
++        fn source_position(&self) -> u32 {
++            0
++        }
++        fn source_sample_rate(&self) -> u16 {
++            44100
++        }
++    }
++
++    impl dasp::signal::Signal for Noise {
++        type Frame = [i16; 2];
++
++        fn next(&mut self) -> [i16; 2] {
++            self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
++            self.1 -= 1;
++            [(self.0 >> 16) as i16 / 3, (self.0 >> 3) as i16 / 3]
++        }
++
++        fn is_exhausted(&self) -> bool {
++            self.1 == 0
++        }
++    }
++
++    fn sounds() -> SlotMap<SoundInstanceHandle, SoundInstance> {
++        let mut all = SlotMap::with_key();
++        for (i, len) in [0, 1, 255, 256, 257, 1023, 1024, 1025, 3000, 90000].into_iter().enumerate() {
++            let mut sound = SoundInstance::new_stream(Box::new(Noise(i as u32 * 77 + 1, len)));
++            sound.left_transform = [0.7 - i as f32 * 0.03, 0.1];
++            sound.right_transform = [0.05 * i as f32, 0.9];
++            all.insert(sound);
++        }
++        all
++    }
++
++    /// One frame at a time, the way this used to be done.
++    fn mix_frames(
++        sounds: &mut SlotMap<SoundInstanceHandle, SoundInstance>,
++        volume: f32,
++        output: &mut [f32],
++        memory: &mut CircBuf,
++    ) {
++        use dasp::{Sample, frame::Frame};
++        let volume = (10_f32.powf(81_f32.log10() * volume) - 1.0) / 80.0;
++        for buf_frame in output.chunks_exact_mut(2) {
++            let mut mixed = [0.0f32; 2];
++            for (_, sound) in sounds.iter_mut() {
++                if sound.active && !sound.stream.is_exhausted() {
++                    let frame = sound.stream.next();
++                    let [left_0, left_1] = frame.mul_amp(sound.left_transform);
++                    let [right_0, right_1] = frame.mul_amp(sound.right_transform);
++                    let mut frame: [f32; 2] = [
++                        Sample::add_amp(left_0, left_1).to_sample(),
++                        Sample::add_amp(right_0, right_1).to_sample(),
++                    ];
++                    frame = frame.scale_amp(volume);
++                    for i in 0..2 {
++                        sound.range.0[i] = sound.range.0[i].min(frame[i]);
++                        sound.range.1[i] = sound.range.1[i].max(frame[i]);
++                    }
++                    mixed = mixed.add_amp(frame);
++                } else {
++                    sound.active = false;
++                }
++            }
++            memory.push(mixed);
++            if memory.pos == 0 || memory.pos == 1024 {
++                for (_, sound) in sounds.iter_mut() {
++                    sound.update_peak();
++                }
++            }
++            buf_frame.copy_from_slice(&mixed);
++        }
++        sounds.retain(|_, sound| sound.active);
++    }
++
++    #[test]
++    fn mixing_in_parts_changes_nothing() {
++        let (mut a, mut b) = (sounds(), sounds());
++        let (mut memory_a, mut memory_b) = (CircBuf::new(), CircBuf::new());
++        for frames in [1, 100, 2048, 4096, 700, 1024, 333, 2048, 16384] {
++            let (mut out_a, mut out_b) = (vec![0.0f32; frames * 2], vec![0.0f32; frames * 2]);
++            mix_frames(&mut a, 0.8, &mut out_a, &mut memory_a);
++            AudioMixer::mix_audio(&mut b, 0.8, 2, &mut out_b, &mut memory_b);
++            assert!(out_a == out_b, "{frames}");
++            assert!(memory_a.samples == memory_b.samples && memory_a.pos == memory_b.pos);
++            assert_eq!(a.len(), b.len());
++            for ((_, a), (_, b)) in a.iter().zip(&b) {
++                assert_eq!((a.peak, a.range), (b.peak, b.range));
++            }
++        }
++    }
++}
+diff --git a/core/src/display_object.rs b/core/src/display_object.rs
+index 4575178e9..5ebe770cc 100644
+--- a/core/src/display_object.rs
++++ b/core/src/display_object.rs
+@@ -30,6 +30,7 @@ use swf::{ColorTransform, Fixed8};
+ 
+ mod avm1_button;
+ mod avm2_button;
++pub mod child_names;
+ mod bitmap;
+ mod container;
+ mod edit_text;
+@@ -113,6 +114,9 @@ pub struct BitmapCache {
+ 
+     /// Whether we warned that this bitmap was too large to be cached
+     warned_for_oversize: bool,
++
++    /// How many pictures in a row this object looked the same without having a bitmap.
++    unchanged_pictures: u8,
+ }
+ 
+ impl BitmapCache {
+@@ -124,6 +128,37 @@ impl BitmapCache {
+         self.matrix_a = f32::NAN;
+     }
+ 
++    /// Whether it is better to draw the object itself this time.
++    ///
++    /// Filling a bitmap takes a render pass of its own, which only pays off if the bitmap gets used
++    /// again. Things that change all the time, or that only exist for a moment, never get there.
++    /// Only for objects that look the same either way.
++    fn should_draw_directly(&mut self, matrix: &Matrix, width: u32, height: u32) -> bool {
++        const PICTURES: u8 = 4;
++
++        let is_changed = self.matrix_a != matrix.a
++            || self.matrix_b != matrix.b
++            || self.matrix_c != matrix.c
++            || self.matrix_d != matrix.d
++            || self.source_width != width
++            || self.source_height != height;
++        if is_changed {
++            self.matrix_a = matrix.a;
++            self.matrix_b = matrix.b;
++            self.matrix_c = matrix.c;
++            self.matrix_d = matrix.d;
++            self.source_width = width;
++            self.source_height = height;
++            self.unchanged_pictures = 0;
++            self.bitmap = None;
++        }
++        if self.bitmap.is_some() {
++            return false;
++        }
++        self.unchanged_pictures = self.unchanged_pictures.saturating_add(1);
++        self.unchanged_pictures < PICTURES
++    }
++
+     fn is_dirty(&self, other: &Matrix, source_width: u32, source_height: u32) -> bool {
+         self.matrix_a != other.a
+             || self.matrix_b != other.b
+@@ -619,6 +654,7 @@ impl<'gc> DisplayObjectBase<'gc> {
+     }
+ 
+     fn set_name(this: &Write<Self>, name: AvmString<'gc>) {
++        child_names::add(name.name_hash());
+         unlock!(this, Self, name).set(Some(name));
+     }
+ 
+@@ -966,6 +1002,7 @@ pub fn render_base<'gc>(
+         None
+     };
+ 
++    let mut snapped_transform = None;
+     let cache_info = if context.use_bitmap_cache && this.is_bitmap_cached() {
+         let mut cache_info: Option<DrawCacheInfo> = None;
+         let base_transform = context.transform_stack.transform();
+@@ -978,6 +1015,19 @@ pub fn render_base<'gc>(
+         let mut filters: Vec<Filter> = this.filters().to_owned();
+         let swf_version = this.swf_version();
+         filters.retain(|f| !f.impotent());
++        let colors = &base_transform.color_transform;
++        let is_plain = filters.is_empty()
++            && !context.is_offscreen
++            && this.opaque_background().is_none()
++            && this.masker().is_none()
++            && this.maskee().is_none()
++            && this.scroll_rect().is_none()
++            && blend_mode == ExtendedBlendMode::Normal
++            // Where parts overlap, transparency is different for a bitmap of the whole.
++            && colors.a_multiply == swf::Fixed8::ONE
++            && colors.a_add == 0
++            // A bitmap would cut that off.
++            && !exceeds_bounds(this, &base_transform.matrix);
+ 
+         if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
+             let width = bounds.width().to_pixels().ceil().max(0.0);
+@@ -1004,7 +1054,21 @@ pub fn render_base<'gc>(
+                     y_max: filter_rect.y_max.to_pixels().ceil() as i32,
+                 };
+                 let draw_offset = Point::new(filter_rect.x_min, filter_rect.y_min);
+-                if cache.is_dirty(&base_transform.matrix, width, height) {
++                if is_plain && cache.should_draw_directly(&base_transform.matrix, width, height) {
++                    cache_info = None;
++                    // The bitmap would have started at a whole pixel, so do the same here. Thin
++                    // lines depend on it.
++                    let mut origin = Matrix {
++                        tx: bounds.x_min,
++                        ty: bounds.y_min,
++                        ..Default::default()
++                    };
++                    PixelSnapping::Always.apply(&mut origin);
++                    let mut snapped = base_transform.clone();
++                    snapped.matrix.tx += origin.tx - bounds.x_min;
++                    snapped.matrix.ty += origin.ty - bounds.y_min;
++                    snapped_transform = Some(snapped);
++                } else if cache.is_dirty(&base_transform.matrix, width, height) {
+                     cache.update(
+                         context.renderer,
+                         base_transform.matrix,
+@@ -1113,6 +1177,12 @@ pub fn render_base<'gc>(
+             },
+             &options,
+         );
++    } else if let Some(transform) = snapped_transform {
++        let mut transform_stack = TransformStack::new();
++        transform_stack.push(&transform);
++        std::mem::swap(context.transform_stack, &mut transform_stack);
++        this.render_self(context);
++        std::mem::swap(context.transform_stack, &mut transform_stack);
+     } else {
+         if let Some(background) = this.opaque_background() {
+             // This is intended for use with cacheAsBitmap, but can be set for non-cached objects too
+@@ -1159,6 +1229,26 @@ pub fn render_base<'gc>(
+     }
+ }
+ 
++/// Whether this may draw something outside of its bounds.
++fn exceeds_bounds(this: DisplayObject<'_>, matrix: &Matrix) -> bool {
++    if let DisplayObject::Graphic(graphic) = this {
++        return graphic.exceeds_bounds(matrix);
++    }
++    if this.as_bitmap().is_some() {
++        return false;
++    }
++    let Some(clip) = this.as_movie_clip() else {
++        return true;
++    };
++    clip.drawing().is_some_and(|d| d.has_hairlines())
++        || clip.iter_render_list().any(|child| {
++            child.visible()
++                && (child.is_bitmap_cached()
++                    || !child.filters().is_empty()
++                    || exceeds_bounds(child, &(*matrix * child.base().matrix())))
++        })
++}
++
+ /// This applies the **standard** method of `mask` and `scrollRect`.
+ ///
+ /// It uses the stencil buffer so that any pixel drawn in the mask will allow the inner contents to show.
+@@ -1916,7 +2006,7 @@ pub trait TDisplayObject<'gc>:
+     fn avm1_parent(self) -> Option<DisplayObject<'gc>> {
+         self.parent()
+             .filter(|p| p.as_stage().is_none())
+-            .filter(|p| !p.movie().is_action_script_3())
++            .filter(|p| !p.is_from_avm2_movie())
+     }
+ 
+     /// Retrieve the parent of this display object.
+@@ -2646,6 +2736,15 @@ pub trait TDisplayObject<'gc>:
+     /// Return the SWF that defines this display object.
+     fn movie(self) -> Arc<SwfMovie>;
+ 
++    /// Same as `movie().is_action_script_3()`, without cloning the `Arc` for movie clips.
++    #[no_dynamic]
++    fn is_from_avm2_movie(self) -> bool {
++        match self.into() {
++            DisplayObject::MovieClip(clip) => clip.has_avm2_movie(),
++            object => object.movie().is_action_script_3(),
++        }
++    }
++
+     fn loader_info(self) -> Option<LoaderInfoObject<'gc>> {
+         None
+     }
+@@ -2671,7 +2770,7 @@ pub trait TDisplayObject<'gc>:
+                 break;
+             }
+             if let Some(parent) = root.avm1_parent() {
+-                if !parent.movie().is_action_script_3() {
++                if !parent.is_from_avm2_movie() {
+                     root = parent;
+                 } else {
+                     // We've traversed upwards into a loader AVM2 movie, so break.
+@@ -2689,7 +2788,7 @@ pub trait TDisplayObject<'gc>:
+     fn avm1_root_no_lock(self) -> DisplayObject<'gc> {
+         let mut root = self;
+         while let Some(parent) = root.avm1_parent() {
+-            if !parent.movie().is_action_script_3() {
++            if !parent.is_from_avm2_movie() {
+                 root = parent;
+             } else {
+                 // We've traversed upwards into a loader AVM2 movie, so break.
+@@ -2731,7 +2830,7 @@ pub trait TDisplayObject<'gc>:
+                 return parent;
+             }
+             if let Some(p_parent) = p.parent()
+-                && !p_parent.movie().is_action_script_3()
++                && !p_parent.is_from_avm2_movie()
+             {
+                 // We've traversed upwards into a loader AVM1 movie, so return the current parent.
+                 return parent;
+@@ -2792,7 +2891,7 @@ pub trait TDisplayObject<'gc>:
+     /// clip; AVM2 clips get `rootN` while AVM1 clips get blank strings.
+     #[no_dynamic]
+     fn set_default_root_name(self, context: &mut UpdateContext<'gc>) {
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             let name = AvmString::new_utf8(context.gc(), format!("root{}", self.depth() + 1));
+             self.set_name(context.gc(), name);
+         } else {
+diff --git a/core/src/display_object/child_names.rs b/core/src/display_object/child_names.rs
+new file mode 100644
+index 000000000..8cdfbd1eb
+--- /dev/null
++++ b/core/src/display_object/child_names.rs
+@@ -0,0 +1,32 @@
++//! Remembers which names were ever given to a display object.
++//!
++//! Scripts read ordinary variables from movie clips all the time, and each of those reads has to
++//! rule out a child clip with that name first. This filter answers most of them without
++//! looking at the children. It can say "maybe" for a name that was never used, but never "no" for
++//! one that was: names are added when they are set, and never removed.
++
++use std::sync::atomic::{AtomicU64, Ordering};
++
++const WORDS: usize = 1024;
++static SEEN: [AtomicU64; WORDS] = [const { AtomicU64::new(0) }; WORDS];
++
++/// The hash ignores case, so this works for both kinds of lookup.
++#[inline]
++fn slot(name_hash: u64) -> (usize, u64) {
++    let mixed = name_hash ^ (name_hash >> 32);
++    (
++        (mixed >> 6) as usize % WORDS,
++        1 << (mixed & 63),
++    )
++}
++
++pub fn add(name_hash: u64) {
++    let (word, bit) = slot(name_hash);
++    SEEN[word].fetch_or(bit, Ordering::Relaxed);
++}
++
++#[inline]
++pub fn may_contain(name_hash: u64) -> bool {
++    let (word, bit) = slot(name_hash);
++    SEEN[word].load(Ordering::Relaxed) & bit != 0
++}
 diff --git a/core/src/display_object/container.rs b/core/src/display_object/container.rs
-index 61b8459b8..643bc04b2 100644
+index 61b8459b8..453b3b12a 100644
 --- a/core/src/display_object/container.rs
 +++ b/core/src/display_object/container.rs
-@@ -12,7 +12,7 @@ use crate::display_object::movie_clip::MovieClip;
+@@ -6,13 +6,14 @@ use crate::avm2::{
+     Value as Avm2Value,
+ };
+ use crate::context::{RenderContext, UpdateContext};
++use crate::display_object::child_names;
+ use crate::display_object::avm1_button::Avm1Button;
+ use crate::display_object::loader_display::LoaderDisplay;
+ use crate::display_object::movie_clip::MovieClip;
  use crate::display_object::stage::Stage;
  use crate::display_object::{Depth, DisplayObject, TDisplayObject, TInteractiveObject};
  use crate::focus_tracker::TabOrder;
@@ -329,20 +2206,23 @@ index 61b8459b8..643bc04b2 100644
  use crate::tag_utils::SwfMovie;
  use gc_arena::{Collect, Mutation};
  use ruffle_macros::{enum_trait_object, istr};
-@@ -176,6 +176,12 @@ pub trait TDisplayObjectContainer<'gc>:
+@@ -176,6 +177,15 @@ pub trait TDisplayObjectContainer<'gc>:
          self.raw_container().get_name(name, case_sensitive)
      }
  
 +    /// Returns whether `child_by_name` would find something for any of these names.
 +    #[no_dynamic]
 +    fn has_child_named(self, names: &[AvmString<'gc>], case_sensitive: bool) -> bool {
-+        self.raw_container().has_name(names, case_sensitive)
++        names
++            .iter()
++            .any(|name| child_names::may_contain(name.name_hash()))
++            && self.raw_container().has_name(names, case_sensitive)
 +    }
 +
      /// Returns the number of children on the render list.
      #[no_dynamic]
      fn num_children(self) -> usize {
-@@ -886,6 +892,29 @@ impl<'gc> ChildContainer<'gc> {
+@@ -886,6 +896,29 @@ impl<'gc> ChildContainer<'gc> {
      ///
      /// If multiple children with the same name exist, the one that occurs
      /// first in the render list wins.
@@ -372,19 +2252,139 @@ index 61b8459b8..643bc04b2 100644
      fn get_name(&self, name: &WStr, case_sensitive: bool) -> Option<DisplayObject<'gc>> {
          if self.has_pending_removals {
              // Find matching children by searching the depth list
+diff --git a/core/src/display_object/graphic.rs b/core/src/display_object/graphic.rs
+index b78f71bc6..a3b4a91f0 100644
+--- a/core/src/display_object/graphic.rs
++++ b/core/src/display_object/graphic.rs
+@@ -63,6 +63,7 @@ impl<'gc> Graphic<'gc> {
+                     .renderer
+                     .register_shape((&swf_shape).into(), &MovieLibrarySource { library }),
+             ),
++            thinnest_line: thinnest_line(&swf_shape),
+             shape: swf_shape,
+             movie,
+             scaled_handle: RefCell::new(TessellationCache::new()),
+@@ -83,6 +84,7 @@ impl<'gc> Graphic<'gc> {
+     /// Construct an empty `Graphic`.
+     pub fn empty(context: &mut UpdateContext<'gc>) -> Self {
+         let shared = GraphicShared {
++            thinnest_line: None,
+             id: 0,
+             shape_bounds: Default::default(),
+             edge_bounds: Default::default(),
+@@ -115,6 +117,21 @@ impl<'gc> Graphic<'gc> {
+         ))
+     }
+ 
++    /// Whether something gets drawn outside of the bounds with this transform. Lines are never
++    /// drawn thinner than a pixel, but the bounds don't know about that.
++    pub fn exceeds_bounds(self, matrix: &Matrix) -> bool {
++        // The shape in use may have been made for a slightly different scale.
++        const MARGIN: f32 = 1.5;
++        if let Some(drawing) = self.0.drawing.get() {
++            return drawing.borrow().has_hairlines();
++        }
++        self.0
++            .shared
++            .get()
++            .thinnest_line
++            .is_some_and(|width| width.to_pixels() as f32 * drawing_scale(matrix) < MARGIN)
++    }
++
+     pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
+         self.0.drawing.get_or_init(Default::default).borrow_mut()
+     }
+@@ -260,10 +277,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
+ 
+             // Calculate the current scale from the transform, to determine if
+             // we can reuse a cached tessellation or need to retessellate.
+-            let matrix = &transform.matrix;
+-            let scale_x = f32::abs(matrix.a + matrix.c);
+-            let scale_y = f32::abs(matrix.b + matrix.d);
+-            let current_scale = ((scale_x * scale_x + scale_y * scale_y) / 2.0).sqrt();
++            let current_scale = drawing_scale(&transform.matrix);
+ 
+             let handle = self.get_or_retessellate_handle(context, &base_handle, current_scale);
+ 
+@@ -336,6 +350,8 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
+ #[derive(Collect)]
+ #[collect(require_static)]
+ struct GraphicShared {
++    /// The width of the thinnest line in the shape.
++    thinnest_line: Option<Twips>,
+     id: CharacterId,
+     shape: swf::Shape,
+     render_handle: Option<ShapeHandle>,
+@@ -345,3 +361,22 @@ struct GraphicShared {
+     #[collect(require_static)]
+     scaled_handle: RefCell<TessellationCache>,
+ }
++
++/// The scale that shapes get prepared for when they are drawn with this transform.
++fn drawing_scale(matrix: &Matrix) -> f32 {
++    let scale_x = f32::abs(matrix.a + matrix.c);
++    let scale_y = f32::abs(matrix.b + matrix.d);
++    ((scale_x * scale_x + scale_y * scale_y) / 2.0).sqrt()
++}
++
++fn thinnest_line(shape: &swf::Shape) -> Option<Twips> {
++    let more_styles = shape.shape.iter().filter_map(|record| match record {
++        swf::ShapeRecord::StyleChange(change) => change.new_styles.as_ref(),
++        _ => None,
++    });
++    std::iter::once(&shape.styles)
++        .chain(more_styles)
++        .flat_map(|styles| &styles.line_styles)
++        .map(|style| style.width())
++        .min()
++}
+diff --git a/core/src/display_object/interactive.rs b/core/src/display_object/interactive.rs
+index 1cd38a85d..f15091c24 100644
+--- a/core/src/display_object/interactive.rs
++++ b/core/src/display_object/interactive.rs
+@@ -282,7 +282,7 @@ pub trait TInteractiveObject<'gc>:
+         context: &mut UpdateContext<'gc>,
+         event: ClipEvent<'gc>,
+     ) -> ClipEventResult {
+-        if !self.as_displayobject().movie().is_action_script_3() {
++        if !self.as_displayobject().is_from_avm2_movie() {
+             return ClipEventResult::NotHandled;
+         }
+ 
+@@ -699,7 +699,7 @@ pub trait TInteractiveObject<'gc>:
+     /// even if it's enabled, see [`Self::is_tabbable()`].
+     #[no_dynamic]
+     fn tab_enabled(self, context: &mut UpdateContext<'gc>) -> bool {
+-        if self.as_displayobject().movie().is_action_script_3() {
++        if self.as_displayobject().is_from_avm2_movie() {
+             self.raw_interactive()
+                 .tab_enabled
+                 .get()
+@@ -719,7 +719,7 @@ pub trait TInteractiveObject<'gc>:
+ 
+     #[no_dynamic]
+     fn set_tab_enabled(self, context: &mut UpdateContext<'gc>, value: bool) {
+-        if self.as_displayobject().movie().is_action_script_3() {
++        if self.as_displayobject().is_from_avm2_movie() {
+             self.raw_interactive().tab_enabled.set(Some(value))
+         } else {
+             self.as_displayobject().set_avm1_property(
 diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
-index dec6b81b3..59c51ea37 100644
+index dec6b81b3..3f0786de6 100644
 --- a/core/src/display_object/movie_clip.rs
 +++ b/core/src/display_object/movie_clip.rs
-@@ -3,6 +3,7 @@ use crate::avm1::ActivationIdentifier as Avm1ActivationIdentifier;
+@@ -1,8 +1,10 @@
+ //! `MovieClip` display object and support code.
+ use crate::avm1::ActivationIdentifier as Avm1ActivationIdentifier;
  use crate::avm1::Avm1;
++use crate::avm1::HandlerGroup;
  use crate::avm1::ExecutionReason as Avm1ExecutionReason;
  use crate::avm1::globals::AVM_DEPTH_BIAS;
 +use crate::avm1::CachedMovieClipPath;
  use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
  use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
  use crate::avm2::Activation as Avm2Activation;
-@@ -220,6 +221,9 @@ pub struct MovieClipData<'gc> {
+@@ -220,6 +222,9 @@ pub struct MovieClipData<'gc> {
  
      /// Show a hand cursor when the clip is in button mode.
      avm2_use_hand_cursor: Cell<bool>,
@@ -394,7 +2394,7 @@ index dec6b81b3..59c51ea37 100644
  }
  
  #[derive(Clone, Collect)]
-@@ -246,6 +250,7 @@ impl<'gc> MovieClipData<'gc> {
+@@ -246,6 +251,7 @@ impl<'gc> MovieClipData<'gc> {
              audio_stream: Cell::new(None),
              object1: Lock::new(None),
              object2: Lock::new(None),
@@ -402,10 +2402,95 @@ index dec6b81b3..59c51ea37 100644
              clip_event_handlers: OnceCell::new(),
              clip_event_flags: Cell::new(ClipEventFlag::empty()),
              flags: Cell::new(MovieClipFlags::empty()),
-@@ -2296,6 +2301,14 @@ impl<'gc> MovieClip<'gc> {
+@@ -448,7 +454,7 @@ impl<'gc> MovieClip<'gc> {
+ 
+     /// Execute all other timeline actions on this object.
+     pub fn run_frame_avm1(self, context: &mut UpdateContext<'gc>) {
+-        if !self.movie().is_action_script_3() {
++        if !self.is_from_avm2_movie() {
+             // Run my load/enterFrame clip event.
+             let is_load_frame = !self.0.contains_flag(MovieClipFlags::INITIALIZED);
+             if is_load_frame {
+@@ -938,7 +944,7 @@ impl<'gc> MovieClip<'gc> {
+     ///
+     /// In AVM1, no-op gotos have no effects, so this does nothing.
+     fn no_op_goto(self, context: &mut UpdateContext<'gc>) {
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             // Despite not running, the goto still overwrites the currently enqueued frame.
+             self.0.queued_goto_frame.set(None);
+             // Pretend we actually did a goto, but don't do anything.
+@@ -1214,7 +1220,7 @@ impl<'gc> MovieClip<'gc> {
+     ) -> Option<FrameNumber> {
+         // In AVM1, frame labels are case insensitive (ASCII).
+         // They are case sensitive in AVM2.
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             self.0
+                 .shared_cell()
+                 .frame_labels_map
+@@ -1786,7 +1792,7 @@ impl<'gc> MovieClip<'gc> {
+                                 params: &GotoPlaceObject<'_>| {
+             use swf::PlaceObjectAction;
+             let child_entry = clip.child_by_depth(params.depth());
+-            if self.movie().is_action_script_3() && is_implicit && child_entry.is_none() {
++            if self.is_from_avm2_movie() && is_implicit && child_entry.is_none() {
+                 // Looping gotos do not run their PlaceObject commands at goto
+                 // time. They are instead held to frameConstructed like normal
+                 // playback.
+@@ -1869,7 +1875,7 @@ impl<'gc> MovieClip<'gc> {
+                 context,
+                 false,
+                 frame != frame_before_rewind,
+-                self.movie().is_action_script_3(),
++                self.is_from_avm2_movie(),
+             );
+         } else {
+             self.0.current_frame.set(clamped_frame);
+@@ -1903,7 +1909,7 @@ impl<'gc> MovieClip<'gc> {
+         // TODO [KJ] This logic is not 100% tested. It's possible it's a bit
+         //    different in reality, but the spirit is there :)
+ 
+-        let is_candidate_for_removal = if self.movie().is_action_script_3() {
++        let is_candidate_for_removal = if self.is_from_avm2_movie() {
+             old_object.place_frame() > frame || old_object.placed_by_avm2_script()
+         } else {
+             old_object.depth() < AVM_DEPTH_BIAS
+@@ -1918,7 +1924,7 @@ impl<'gc> MovieClip<'gc> {
+ 
+         let new_params = &final_placement.place_object;
+ 
+-        if !old_object.movie().is_action_script_3()
++        if !old_object.is_from_avm2_movie()
+             && old_object.placed_by_avm1_script()
+             && old_object.depth() < AVM_DEPTH_BIAS
+         {
+@@ -2235,7 +2241,7 @@ impl<'gc> MovieClip<'gc> {
+     }
+ 
+     fn enabled(self, context: &mut UpdateContext<'gc>) -> bool {
+-        if !self.movie().is_action_script_3() {
++        if !self.is_from_avm2_movie() {
+             self.get_avm1_boolean_property(istr!(context, "enabled"), context, |_| true)
+         } else {
+             self.avm2_enabled()
+@@ -2251,7 +2257,7 @@ impl<'gc> MovieClip<'gc> {
+     }
+ 
+     fn use_hand_cursor(self, context: &mut UpdateContext<'gc>) -> bool {
+-        if !self.movie().is_action_script_3() {
++        if !self.is_from_avm2_movie() {
+             self.get_avm1_boolean_property(istr!(context, "useHandCursor"), context, |_| true)
+         } else {
+             self.avm2_use_hand_cursor()
+@@ -2296,6 +2302,18 @@ impl<'gc> MovieClip<'gc> {
          self.0.drawing.get().map(|d| d.borrow())
      }
  
++    pub fn has_avm2_movie(self) -> bool {
++        self.0.shared.get().swf.movie.is_action_script_3()
++    }
++
 +    pub fn cached_avm1_path(self) -> Option<CachedMovieClipPath<'gc>> {
 +        self.0.avm1_path.get()
 +    }
@@ -417,8 +2502,38 @@ index dec6b81b3..59c51ea37 100644
      pub fn is_button_mode(self, context: &mut UpdateContext<'gc>) -> bool {
          if self.forced_button_mode()
              || self
-@@ -2314,13 +2327,16 @@ impl<'gc> MovieClip<'gc> {
-                 self.avm1_root(),
+@@ -2308,19 +2326,36 @@ impl<'gc> MovieClip<'gc> {
+         } else if self.avm1_parent().is_none() {
+             false
+         } else if let Some(object) = self.0.object1.get() {
++            let handlers = [
++                istr!(context, "onDragOver"),
++                istr!(context, "onDragOut"),
++                istr!(context, "onPress"),
++                istr!(context, "onRelease"),
++                istr!(context, "onReleaseOutside"),
++                istr!(context, "onRollOut"),
++                istr!(context, "onRollOver"),
++            ];
++            let root = self.avm1_root();
++            let case_sensitive = Avm1::is_case_sensitive(root.swf_version());
++            if let Some(found) = object.has_handler(
++                HandlerGroup::Button,
++                &handlers,
++                istr!(context, "__proto__"),
++                case_sensitive,
++            ) {
++                return found
++                    || self
++                        .as_container()
++                        .is_some_and(|c| c.has_child_named(&handlers, case_sensitive));
++            }
++
+             let mut activation = Avm1Activation::from_nothing(
+                 context,
+                 ActivationIdentifier::root("[Mouse Pick]"),
+-                self.avm1_root(),
++                root,
              );
  
 -            ClipEvent::BUTTON_EVENT_METHODS
@@ -428,20 +2543,78 @@ index dec6b81b3..59c51ea37 100644
 -                    let handler = AvmString::new_utf8(activation.gc(), handler);
 -                    object.has_property(&mut activation, handler)
 -                })
-+            let handlers = [
-+                istr!(&activation, "onDragOver"),
-+                istr!(&activation, "onDragOut"),
-+                istr!(&activation, "onPress"),
-+                istr!(&activation, "onRelease"),
-+                istr!(&activation, "onReleaseOutside"),
-+                istr!(&activation, "onRollOut"),
-+                istr!(&activation, "onRollOver"),
-+            ];
 +            object.has_any_property(&mut activation, &handlers)
          } else {
              false
          }
-@@ -3001,12 +3017,21 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -2553,7 +2588,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+             return;
+         }
+ 
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             let is_playing = self.playing();
+ 
+             if is_playing {
+@@ -2584,7 +2619,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+     fn construct_frame(self, context: &mut UpdateContext<'gc>) {
+         // AVM1 code expects to execute in line with timeline instructions, so
+         // it's exempted from frame construction.
+-        if self.movie().is_action_script_3()
++        if self.is_from_avm2_movie()
+             && (self.frames_loaded() >= 1 || self.header_frames() == 0)
+         {
+             let is_load_frame = !self.0.initialized();
+@@ -2747,7 +2782,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+ 
+         self.set_default_instance_name(context);
+ 
+-        if !self.movie().is_action_script_3() {
++        if !self.is_from_avm2_movie() {
+             context.avm1.add_to_exec_list(context.gc(), self);
+ 
+             self.construct_as_avm1_object(context, init_object, instantiated_by, run_frame);
+@@ -2794,7 +2829,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+     }
+ 
+     fn on_parent_removed(self, context: &mut UpdateContext<'gc>) {
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             context.orphan_manager.add_orphan_obj(self.into())
+         }
+     }
+@@ -2958,6 +2993,15 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+             // (e.g., clip.onEnterFrame = foo).
+             if self.should_fire_event_handlers(context, event)
+                 && let Some(name) = event.method_name(&context.strings)
++                // This event comes all the time and there is hardly ever a handler for it. The queue
++                // would find out as well, but only after a detour.
++                && (event != ClipEvent::MouseMove
++                    || object.has_handler(
++                        HandlerGroup::MouseMove,
++                        &[name],
++                        istr!(context, "__proto__"),
++                        Avm1::is_case_sensitive(self.swf_version()),
++                    ) != Some(false))
+             {
+                 context.action_queue.queue_action(
+                     self.into(),
+@@ -2981,13 +3025,12 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+         require_button_mode: bool,
+     ) -> Option<InteractiveObject<'gc>> {
+         // Don't do anything if run in an AVM2 context.
+-        if self.movie().is_action_script_3() {
++        if self.is_from_avm2_movie() {
+             return None;
+         }
+ 
+         if self.visible() {
+             let this: InteractiveObject<'gc> = self.into();
+-            let local_matrix = self.global_to_local_matrix()?;
+ 
+             if let Some(masker) = self.masker() {
+                 // FIXME - should this really use `SKIP_INVISIBLE`? Avm2 doesn't.
+@@ -3001,16 +3044,22 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              // true.
              // InteractiveObject.mouseEnabled:
              // "Any children of this instance on the display list are not affected."
@@ -449,30 +2622,207 @@ index dec6b81b3..59c51ea37 100644
 -                // This MovieClip operates in "button mode" if it has a mouse handler,
 -                // either via on(..) or via property mc.onRelease, etc.
 -                let is_button_mode = self.is_button_mode(context);
+-
+-                if is_button_mode {
 +            //
 +            // This MovieClip operates in "button mode" if it has a mouse handler,
 +            // either via on(..) or via property mc.onRelease, etc.
 +            // Neither check has side effects, so do the cheaper one first: measuring the world
 +            // bounds walks the whole subtree, which is quadratic in depth over a full pick.
 +            if self.mouse_enabled() {
-+                let is_hit = if self.is_empty() {
-+                    self.world_bounds(BoundsMode::Engine).contains(point)
-+                        && self.is_button_mode(context)
-+                } else {
-+                    self.is_button_mode(context)
-+                        && self.world_bounds(BoundsMode::Engine).contains(point)
-+                };
- 
--                if is_button_mode {
++                let is_hit = self.is_button_mode(context)
++                    && self.world_bounds(BoundsMode::Engine).contains(point);
++
 +                if is_hit {
                      let mut options = HitTestOptions::SKIP_INVISIBLE;
                      options.set(HitTestOptions::SKIP_MASK, self.maskee().is_none());
                      if self.hit_test_shape(context, point, options) {
+-                        return Some(this);
++                        // Nothing can be picked in a clip with zero scale. That is only looked at
++                        // once there is a hit, because it needs the matrices of all parents.
++                        return self.global_to_local_matrix().map(|_| this);
+                     }
+                 }
+             }
+@@ -3028,6 +3077,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+                 if child.clip_depth() > 0 {
+                     if result.is_some() && child.clip_depth() >= hit_depth {
+                         if child.hit_test_shape(context, point, HitTestOptions::MOUSE_PICK) {
++                            self.global_to_local_matrix()?;
+                             return result;
+                         } else {
+                             result = None;
+@@ -3035,7 +3085,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+                     }
+                 } else if result.is_none() {
+                     if let Some(child) = child.as_interactive() {
+-                        result = if !child.as_displayobject().movie().is_action_script_3() {
++                        result = if !child.as_displayobject().is_from_avm2_movie() {
+                             child.mouse_pick_avm1(context, point, require_button_mode)
+                         } else {
+                             let avm2_result =
+@@ -3060,6 +3110,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+             }
+ 
+             if result.is_some() {
++                self.global_to_local_matrix()?;
+                 return result;
+             }
+ 
+@@ -3067,6 +3118,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+             if self.mouse_enabled()
+                 && check_non_interactive
+                 && let Some(drawing) = self.drawing()
++                && let Some(local_matrix) = self.global_to_local_matrix()
+                 && drawing.hit_test(local_matrix * point, &local_matrix)
+             {
+                 return Some(this);
+@@ -3083,7 +3135,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+         require_button_mode: bool,
+     ) -> Avm2MousePick<'gc> {
+         // Don't do anything if run in an AVM1 context.
+-        if !self.movie().is_action_script_3() {
++        if !self.is_from_avm2_movie() {
+             return Avm2MousePick::Miss;
+         }
+ 
+@@ -3145,7 +3197,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+                 }
+ 
+                 let mut res = if let Some(child) = child.as_interactive() {
+-                    if child.as_displayobject().movie().is_action_script_3() {
++                    if child.as_displayobject().is_from_avm2_movie() {
+                         child.mouse_pick_avm2(context, point, require_button_mode)
+                     } else {
+                         let avm1_result =
+@@ -3270,7 +3322,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+             return true;
+         }
+ 
+-        let is_avm1 = !self.movie().is_action_script_3();
++        let is_avm1 = !self.is_from_avm2_movie();
+         if is_avm1 && self.tab_index().is_some() {
+             return true;
+         }
+diff --git a/core/src/drawing.rs b/core/src/drawing.rs
+index f3dc5bd0f..b31001629 100644
+--- a/core/src/drawing.rs
++++ b/core/src/drawing.rs
+@@ -23,6 +23,8 @@ pub struct Drawing {
+     default_winding_rule: FillRule,
+     /// Cached for fast emptiness check.
+     is_empty: bool,
++    /// Whether there may be lines thinner than a pixel. Those get drawn wider than their bounds say.
++    has_hairlines: bool,
+ }
+ 
+ impl Default for Drawing {
+@@ -46,6 +48,7 @@ impl Drawing {
+             fill_start: Point::ZERO,
+             default_winding_rule: FillRule::EvenOdd,
+             is_empty: true,
++            has_hairlines: false,
+         }
+     }
+ 
+@@ -67,6 +70,7 @@ impl Drawing {
+                 FillRule::EvenOdd
+             },
+             is_empty: true,
++            has_hairlines: false,
+         };
+ 
+         let shape: DistilledShape = shape.into();
+@@ -150,6 +154,7 @@ impl Drawing {
+     }
+ 
+     pub fn clear(&mut self) {
++        self.has_hairlines = false;
+         self.current_fill = None;
+         self.current_line = None;
+         self.pending_lines.clear();
+@@ -166,6 +171,9 @@ impl Drawing {
+     }
+ 
+     pub fn set_line_style(&mut self, style: Option<LineStyle>) {
++        if style.as_ref().is_some_and(|s| s.width() < Twips::ONE_PX) {
++            self.has_hairlines = true;
++        }
+         if let Some(mut existing) = self.current_line.take() {
+             existing.is_closed = self.cursor == self.fill_start;
+             if self.current_fill.is_some() {
+@@ -325,6 +333,10 @@ impl Drawing {
+         }
+     }
+ 
++    pub fn has_hairlines(&self) -> bool {
++        self.has_hairlines
++    }
++
+     pub fn self_bounds(&self, include_strokes: bool) -> Rectangle<Twips> {
+         if include_strokes {
+             self.shape_bounds
 diff --git a/core/src/player.rs b/core/src/player.rs
-index b69511750..bf11a238a 100644
+index b69511750..506190cc3 100644
 --- a/core/src/player.rs
 +++ b/core/src/player.rs
-@@ -1539,7 +1539,17 @@ impl Player {
+@@ -346,6 +346,9 @@ pub struct Player {
+     mouse_in_stage: bool,
+     mouse_position: Point<Twips>,
+ 
++    /// The last mouse move, if scripts haven't been told about it yet, and the position before it.
++    pending_mouse_move: Option<(PlayerEvent, Point<Twips>)>,
++
+     /// The current mouse cursor icon.
+     mouse_cursor: MouseCursor,
+     mouse_cursor_needs_check: bool,
+@@ -1012,6 +1015,26 @@ impl Player {
+     /// Handle an event sent into the player from the external windowing system
+     /// or an HTML element.
+     pub fn handle_event(&mut self, event: PlayerEvent) -> bool {
++        if let PlayerEvent::MouseMove { x, y } = event
++            && self.is_playing()
++            && !self.is_avm2_root()
++        {
++            // Telling scripts means asking every object on the stage. Screens can send more moves
++            // than there are frames, and nothing but the position is of any use in between.
++            let inverse_view_matrix =
++                self.mutate_with_update_context(|context| context.stage.inverse_view_matrix());
++            let last_position = self.mouse_position;
++            self.mouse_position = inverse_view_matrix * Point::from_pixels(x, y);
++            let previous = match self.pending_mouse_move.take() {
++                // Don't lose earlier movement when the last event was at the same place.
++                Some((_, previous)) if last_position == self.mouse_position => previous,
++                _ => last_position,
++            };
++            self.pending_mouse_move = Some((event, previous));
++            self.mutate_with_update_context(|context| Self::update_drag(context));
++            return false;
++        }
++        self.finish_mouse_move();
+         match event {
+             PlayerEvent::FocusGained | PlayerEvent::FocusLost => self.handle_focus_event(event),
+             PlayerEvent::KeyDown { .. }
+@@ -1029,6 +1052,18 @@ impl Player {
+         }
+     }
+ 
++    /// Does what was left for later by the last mouse move.
++    fn finish_mouse_move(&mut self) {
++        if let Some((event, previous)) = self.pending_mouse_move.take() {
++            self.mouse_position = previous;
++            self.handle_input_event(event);
++        }
++    }
++
++    fn is_avm2_root(&self) -> bool {
++        self.swf.is_action_script_3()
++    }
++
+     fn handle_focus_event(&mut self, event: PlayerEvent) -> bool {
+         if let PlayerEvent::FocusLost = event {
+             self.mutate_with_update_context(|context| {
+@@ -1539,7 +1574,17 @@ impl Player {
                  && changed_mouse_buttons.is_empty()
                  && context.mouse_data.hovered.is_some();
  
@@ -491,11 +2841,102 @@ index b69511750..bf11a238a 100644
                  run_mouse_pick(context, true)
              } else {
                  None
+@@ -2001,6 +2046,8 @@ impl Player {
+ 
+     #[instrument(level = "debug", skip_all)]
+     pub fn run_frame(&mut self) {
++        self.finish_mouse_move();
++
+         let frame_time = self.frame_time(750_000_000.0);
+         let frame_time = Duration::from_nanos(frame_time as u64);
+         let (mut execution_limit, may_execute_while_streaming) = match self.load_behavior {
+@@ -2154,7 +2201,7 @@ impl Player {
+         while let Some(action) = context.action_queue.pop_action() {
+             // We don't run frame actions if the clip was removed (or scheduled to be removed) after it queued the action.
+             if !action.is_unload
+-                && (!action.clip.movie().is_action_script_3()
++                && (!action.clip.is_from_avm2_movie()
+                     && (action.clip.avm1_removed() || action.clip.avm1_pending_removal()))
+             {
+                 continue;
+@@ -3024,6 +3071,7 @@ impl PlayerBuilder {
+                 input: InputManager::new(self.gamepad_button_mapping),
+                 mouse_in_stage: true,
+                 mouse_position: Point::ZERO,
++                pending_mouse_move: None,
+                 mouse_cursor: MouseCursor::Arrow,
+                 mouse_cursor_needs_check: false,
+ 
 diff --git a/render/wgpu/src/backend.rs b/render/wgpu/src/backend.rs
-index c64e89ff0..0af7ae58f 100644
+index c64e89ff0..e71ae8f25 100644
 --- a/render/wgpu/src/backend.rs
 +++ b/render/wgpu/src/backend.rs
-@@ -1239,7 +1239,7 @@ impl ActiveFrame {
+@@ -3,7 +3,8 @@ use crate::buffer_pool::{BufferPool, TexturePool};
+ use crate::context3d::WgpuContext3D;
+ use crate::dynamic_transforms::DynamicTransforms;
+ use crate::filters::FilterSource;
+-use crate::mesh::{CommonGradient, Mesh, PendingDraw};
++use crate::batch::Area;
++use crate::mesh::{Mesh, MeshBuffers, PendingDraw, CommonGradient};
+ use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
+ use crate::surface::{LayerRef, Surface};
+ use crate::target::{MaybeOwnedBuffer, TextureTarget};
+@@ -276,6 +277,12 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
+             ));
+         }
+ 
++        let area = Area::of(
++            lyon_mesh
++                .draws
++                .iter()
++                .flat_map(|draw| draw.vertices.iter().map(|v| [v.x, v.y])),
++        );
+         for draw in lyon_mesh.draws {
+             let draw_id = draws.len();
+             if let Some(draw) = PendingDraw::new(
+@@ -292,31 +299,23 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
+             }
+         }
+ 
+-        let uniform_buffer = uniform_buffer.finish(
+-            &self.descriptors.device,
+-            create_debug_label!("Shape {} uniforms", shape_id),
+-            wgpu::BufferUsages::UNIFORM,
+-        );
+-        let vertex_buffer = vertex_buffer.finish(
+-            &self.descriptors.device,
+-            create_debug_label!("Shape {} vertices", shape_id),
+-            wgpu::BufferUsages::VERTEX,
+-        );
+-        let index_buffer = index_buffer.finish(
+-            &self.descriptors.device,
+-            create_debug_label!("Shape {} indices", shape_id),
+-            wgpu::BufferUsages::INDEX,
+-        );
++        let uniform_buffer = (!uniform_buffer.is_empty()).then(|| {
++            uniform_buffer.finish(
++                &self.descriptors.device,
++                create_debug_label!("Shape {} uniforms", shape_id),
++                wgpu::BufferUsages::UNIFORM,
++            )
++        });
+ 
+         let draws = draws
+             .into_iter()
+-            .map(|d| d.finish(&self.descriptors, &uniform_buffer, &gradients))
++            .map(|d| d.finish(&self.descriptors, uniform_buffer.as_ref(), &gradients))
+             .collect();
+ 
+         Mesh {
+             draws,
+-            vertex_buffer,
+-            index_buffer,
++            area,
++            buffers: MeshBuffers::new(vertex_buffer, index_buffer, shape_id),
+         }
+     }
+ 
+@@ -1239,7 +1238,7 @@ impl ActiveFrame {
              command_encoder: descriptors
                  .device
                  .create_command_encoder(&Default::default()),
@@ -504,11 +2945,235 @@ index c64e89ff0..0af7ae58f 100644
              draws_since_flush: 0,
          }
      }
+diff --git a/render/wgpu/src/batch.rs b/render/wgpu/src/batch.rs
+new file mode 100644
+index 000000000..44c1b3b45
+--- /dev/null
++++ b/render/wgpu/src/batch.rs
+@@ -0,0 +1,200 @@
++//! Merges small solid color draws that follow each other into one.
++//!
++//! Vector games draw hundreds of tiny shapes, and for those the draw call and everything it needs
++//! costs far more than moving a few vertices into place here.
++
++use crate::{PosColorVertex, Transforms};
++use std::ops::Range;
++
++/// Larger draws are left alone, as copying them every time would be a waste.
++pub const MAX_DRAW_VERTICES: usize = 160;
++
++/// How much fits in the buffers. Draws after that are done one by one.
++pub const MAX_VERTICES: usize = 1 << 16;
++pub const MAX_INDICES: usize = 3 << 16;
++
++/// The vertices and indices of a draw that is small enough to merge.
++#[derive(Debug)]
++pub struct SmallDraw {
++    vertices: Box<[PosColorVertex]>,
++    indices: Box<[u32]>,
++}
++
++impl SmallDraw {
++    pub fn new(vertices: &[PosColorVertex], indices: &[u32]) -> Option<Self> {
++        (vertices.len() <= MAX_DRAW_VERTICES && indices.len() <= MAX_DRAW_VERTICES * 6).then(|| {
++            Self {
++                vertices: vertices.into(),
++                indices: indices.into(),
++            }
++        })
++    }
++
++    pub fn empty() -> Self {
++        Self {
++            vertices: Box::default(),
++            indices: Box::default(),
++        }
++    }
++
++    /// The square that `draw_rect` stretches.
++    pub fn unit_square() -> Self {
++        let vertex = |x, y| PosColorVertex {
++            position: [x, y],
++            color: [1.0; 4],
++        };
++        Self {
++            vertices: [
++                vertex(0.0, 0.0),
++                vertex(1.0, 0.0),
++                vertex(1.0, 1.0),
++                vertex(0.0, 1.0),
++            ]
++            .into(),
++            indices: [0, 1, 2, 0, 2, 3].into(),
++        }
++    }
++}
++
++/// An area of the picture in pixels.
++#[derive(Clone, Copy, Debug)]
++pub struct Area {
++    min: [f32; 2],
++    max: [f32; 2],
++}
++
++impl Area {
++    const EMPTY: Self = Self {
++        min: [f32::INFINITY; 2],
++        max: [f32::NEG_INFINITY; 2],
++    };
++
++    pub const UNIT_SQUARE: Self = Self {
++        min: [0.0; 2],
++        max: [1.0; 2],
++    };
++
++    pub fn of(points: impl Iterator<Item = [f32; 2]>) -> Self {
++        let mut area = Self::EMPTY;
++        for [x, y] in points {
++            area.min = [area.min[0].min(x), area.min[1].min(y)];
++            area.max = [area.max[0].max(x), area.max[1].max(y)];
++        }
++        area
++    }
++
++    pub fn union(self, other: Self) -> Self {
++        Self::of([self.min, self.max, other.min, other.max].into_iter())
++    }
++
++    pub fn transform(self, transform: &Transforms) -> Self {
++        let [[a, b, ..], [c, d, ..], _, [tx, ty, ..]] = transform.world_matrix;
++        let corner = |x, y| [a * x + c * y + tx, b * x + d * y + ty];
++        let ([x0, y0], [x1, y1]) = (self.min, self.max);
++        Self::of([corner(x0, y0), corner(x1, y0), corner(x0, y1), corner(x1, y1)].into_iter())
++    }
++
++    /// Whether these are so far apart that no pixel can have parts of both.
++    fn is_apart(&self, other: &Self) -> bool {
++        const MARGIN: f32 = 2.0;
++        (0..2).any(|i| {
++            self.max[i] + MARGIN < other.min[i] || other.max[i] + MARGIN < self.min[i]
++        })
++    }
++}
++
++/// The last merged draw of a picture, which can still grow.
++///
++/// Draws that are apart from each other look the same in any order. That allows moving other
++/// commands out of the way: `other, small, other, small` becomes `other, other, both small`.
++pub struct OpenBatch {
++    /// Where its command is.
++    pub index: usize,
++    merged: Areas,
++    after: Areas,
++}
++
++#[derive(Default)]
++struct Areas {
++    all: Vec<Area>,
++    union: Option<Area>,
++}
++
++impl Areas {
++    fn add(&mut self, area: Area) {
++        self.all.push(area);
++        self.union = Some(self.union.map_or(area, |union| union.union(area)));
++    }
++
++    fn are_apart(&self, area: &Area) -> bool {
++        self.union.is_none_or(|union| union.is_apart(area))
++            || self.all.iter().all(|other| other.is_apart(area))
++    }
++}
++
++impl OpenBatch {
++    pub fn new(index: usize, area: Area) -> Self {
++        let mut merged = Areas::default();
++        merged.add(area);
++        Self {
++            index,
++            merged,
++            after: Areas::default(),
++        }
++    }
++
++    /// Whether another small draw can be merged with this, despite the commands after it.
++    pub fn merge(&mut self, area: Area) -> bool {
++        let is_allowed = self.after.are_apart(&area);
++        if is_allowed {
++            self.merged.add(area);
++        }
++        is_allowed
++    }
++
++    /// Whether another command can go in front of this. If not, it has to go to the end.
++    pub fn move_ahead(&mut self, area: Area) -> bool {
++        let is_allowed = self.after.are_apart(&area) && self.merged.are_apart(&area);
++        if is_allowed {
++            self.index += 1;
++        } else {
++            self.after.add(area);
++        }
++        is_allowed
++    }
++}
++
++#[derive(Default)]
++pub struct Batch {
++    pub vertices: Vec<PosColorVertex>,
++    pub indices: Vec<u32>,
++}
++
++impl Batch {
++    /// Adds a draw the way the color shader would have transformed it. Returns where its indices
++    /// and the draw itself are, or `None` if there is no more room.
++    pub fn add(&mut self, draw: &SmallDraw, transform: &Transforms) -> Option<(Range<u32>, Area)> {
++        if self.vertices.len() + draw.vertices.len() > MAX_VERTICES
++            || self.indices.len() + draw.indices.len() > MAX_INDICES
++        {
++            return None;
++        }
++
++        let base = self.vertices.len() as u32;
++        let start = self.indices.len() as u32;
++        let [[a, b, ..], [c, d, ..], _, [tx, ty, ..]] = transform.world_matrix;
++        let (mult, add) = (transform.mult_color, transform.add_color);
++        self.vertices.extend(draw.vertices.iter().map(|vertex| {
++            let [x, y] = vertex.position;
++            PosColorVertex {
++                position: [a * x + c * y + tx, b * x + d * y + ty],
++                color: std::array::from_fn(|i| {
++                    (vertex.color[i] * mult[i] + add[i]).clamp(0.0, 1.0)
++                }),
++            }
++        }));
++        self.indices.extend(draw.indices.iter().map(|i| base + i));
++        let area = Area::of(self.vertices[base as usize..].iter().map(|v| v.position));
++        Some((start..self.indices.len() as u32, area))
++    }
++}
+diff --git a/render/wgpu/src/buffer_builder.rs b/render/wgpu/src/buffer_builder.rs
+index 0b7265184..9dc0e75c2 100644
+--- a/render/wgpu/src/buffer_builder.rs
++++ b/render/wgpu/src/buffer_builder.rs
+@@ -66,6 +66,10 @@ impl BufferBuilder {
+         Ok((start_pos as wgpu::BufferAddress)..(self.inner.len() as wgpu::BufferAddress))
+     }
+ 
++    pub fn is_empty(&self) -> bool {
++        self.inner.is_empty()
++    }
++
+     pub fn finish(
+         self,
+         device: &wgpu::Device,
 diff --git a/render/wgpu/src/dynamic_transforms.rs b/render/wgpu/src/dynamic_transforms.rs
-index 28bc2f5f2..d0ac92456 100644
+index 28bc2f5f2..4cf6fc292 100644
 --- a/render/wgpu/src/dynamic_transforms.rs
 +++ b/render/wgpu/src/dynamic_transforms.rs
-@@ -2,7 +2,9 @@ use crate::Transforms;
+@@ -1,20 +1,28 @@
+-use crate::Transforms;
++use crate::batch::{MAX_INDICES, MAX_VERTICES};
++use crate::{PosColorVertex, Transforms};
  use crate::descriptors::Descriptors;
  use std::mem;
  
@@ -519,7 +3184,10 @@ index 28bc2f5f2..d0ac92456 100644
  
  pub struct DynamicTransforms {
      pub buffer: wgpu::Buffer,
-@@ -11,10 +13,13 @@ pub struct DynamicTransforms {
+     pub bind_group: wgpu::BindGroup,
++    pub batch_vertices: wgpu::Buffer,
++    pub batch_indices: wgpu::Buffer,
+ }
  
  impl DynamicTransforms {
      pub fn new(descriptors: &Descriptors) -> Self {
@@ -535,6 +3203,943 @@ index 28bc2f5f2..d0ac92456 100644
                  .min(descriptors.limits.max_buffer_size),
              usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
              mapped_at_creation: false,
+@@ -33,6 +41,25 @@ impl DynamicTransforms {
+                     }),
+                 }],
+             });
+-        Self { buffer, bind_group }
++        let batch_buffer = |size: usize, usage| {
++            descriptors.device.create_buffer(&wgpu::BufferDescriptor {
++                label: None,
++                size: size as u64,
++                usage: usage | wgpu::BufferUsages::COPY_DST,
++                mapped_at_creation: false,
++            })
++        };
++        Self {
++            buffer,
++            bind_group,
++            batch_vertices: batch_buffer(
++                MAX_VERTICES * mem::size_of::<PosColorVertex>(),
++                wgpu::BufferUsages::VERTEX,
++            ),
++            batch_indices: batch_buffer(
++                MAX_INDICES * mem::size_of::<u32>(),
++                wgpu::BufferUsages::INDEX,
++            ),
++        }
+     }
+ }
+diff --git a/render/wgpu/src/lib.rs b/render/wgpu/src/lib.rs
+index bcc8d5dbd..46a09c9ee 100644
+--- a/render/wgpu/src/lib.rs
++++ b/render/wgpu/src/lib.rs
+@@ -43,6 +43,7 @@ mod buffer_pool;
+ #[cfg(feature = "clap")]
+ pub mod clap;
+ pub mod descriptors;
++mod batch;
+ mod dynamic_transforms;
+ mod filters;
+ mod layouts;
+diff --git a/render/wgpu/src/mesh.rs b/render/wgpu/src/mesh.rs
+index d9de5eb55..6cc26b0de 100644
+--- a/render/wgpu/src/mesh.rs
++++ b/render/wgpu/src/mesh.rs
+@@ -5,8 +5,10 @@ use crate::{
+ };
+ use std::any::Any;
+ use std::ops::Range;
++use std::sync::{Mutex, OnceLock};
+ use wgpu::util::DeviceExt;
+ 
++use crate::batch::{Area, SmallDraw};
+ use crate::buffer_builder::BufferBuilder;
+ use ruffle_render::backend::{RenderBackend, ShapeHandle, ShapeHandleImpl};
+ use ruffle_render::bitmap::BitmapSource;
+@@ -19,8 +21,57 @@ const GRADIENT_SIZE: usize = 256;
+ #[derive(Debug)]
+ pub struct Mesh {
+     pub draws: Vec<Draw>,
+-    pub vertex_buffer: wgpu::Buffer,
+-    pub index_buffer: wgpu::Buffer,
++    pub buffers: MeshBuffers,
++
++    /// What all of it covers, before any transform.
++    pub area: Area,
++}
++
++/// The vertices and indices of a mesh, which only go to the GPU once something needs them there.
++/// Shapes that are drawn anew all the time tend to be merged with others instead.
++pub struct MeshBuffers {
++    pending: Mutex<Option<(BufferBuilder, BufferBuilder)>>,
++    buffers: OnceLock<(wgpu::Buffer, wgpu::Buffer)>,
++    shape_id: CharacterId,
++}
++
++impl std::fmt::Debug for MeshBuffers {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_tuple("MeshBuffers").field(&self.buffers).finish()
++    }
++}
++
++impl MeshBuffers {
++    pub fn new(vertices: BufferBuilder, indices: BufferBuilder, shape_id: CharacterId) -> Self {
++        Self {
++            pending: Mutex::new(Some((vertices, indices))),
++            buffers: OnceLock::new(),
++            shape_id,
++        }
++    }
++
++    pub fn get(&self, device: &wgpu::Device) -> &(wgpu::Buffer, wgpu::Buffer) {
++        self.buffers.get_or_init(|| {
++            let (vertices, indices) = self
++                .pending
++                .lock()
++                .expect("Nothing panics with this lock")
++                .take()
++                .expect("Only taken once");
++            (
++                vertices.finish(
++                    device,
++                    create_debug_label!("Shape {} vertices", self.shape_id),
++                    wgpu::BufferUsages::VERTEX,
++                ),
++                indices.finish(
++                    device,
++                    create_debug_label!("Shape {} indices", self.shape_id),
++                    wgpu::BufferUsages::INDEX,
++                ),
++            )
++        })
++    }
+ }
+ 
+ impl ShapeHandleImpl for Mesh {}
+@@ -36,13 +87,16 @@ pub struct PendingDraw {
+     pub indices: Range<wgpu::BufferAddress>,
+     pub num_indices: u32,
+     pub num_mask_indices: u32,
++
++    /// Set if this can be merged with other draws.
++    pub small: Option<SmallDraw>,
+ }
+ 
+ impl PendingDraw {
+     pub fn finish(
+         self,
+         descriptors: &Descriptors,
+-        uniform_buffer: &wgpu::Buffer,
++        uniform_buffer: Option<&wgpu::Buffer>,
+         gradients: &[CommonGradient],
+     ) -> Draw {
+         Draw {
+@@ -53,6 +107,7 @@ impl PendingDraw {
+             indices: self.indices,
+             num_indices: self.num_indices,
+             num_mask_indices: self.num_mask_indices,
++            small: self.small,
+         }
+     }
+ }
+@@ -64,6 +119,9 @@ pub struct Draw {
+     pub indices: Range<wgpu::BufferAddress>,
+     pub num_indices: u32,
+     pub num_mask_indices: u32,
++
++    /// Set if this can be merged with other draws.
++    pub small: Option<SmallDraw>,
+ }
+ 
+ impl PendingDraw {
+@@ -78,12 +136,14 @@ impl PendingDraw {
+         vertex_buffer: &mut BufferBuilder,
+         index_buffer: &mut BufferBuilder,
+     ) -> Option<Self> {
++        let mut small = None;
+         let vertices = if matches!(draw.draw_type, TessDrawType::Color) {
+             let vertices: Vec<_> = draw
+                 .vertices
+                 .into_iter()
+                 .map(PosColorVertex::from)
+                 .collect();
++            small = SmallDraw::new(&vertices, &draw.indices);
+             vertex_buffer
+                 .add(&vertices)
+                 .expect("Mesh vertex buffer was too large!")
+@@ -114,6 +174,7 @@ impl PendingDraw {
+             indices,
+             num_indices: index_count,
+             num_mask_indices: draw.mask_index_count,
++            small,
+         })
+     }
+ }
+@@ -198,7 +259,7 @@ impl PendingDrawType {
+     pub fn finish(
+         self,
+         descriptors: &Descriptors,
+-        uniform_buffer: &wgpu::Buffer,
++        uniform_buffer: Option<&wgpu::Buffer>,
+         gradients: &[CommonGradient],
+     ) -> DrawType {
+         match self {
+@@ -208,6 +269,7 @@ impl PendingDrawType {
+                 gradient_index,
+                 bind_group_label,
+             } => {
++                let uniform_buffer = uniform_buffer.expect("Gradients have uniforms");
+                 let common = &gradients[gradient_index];
+                 let bind_group = descriptors
+                     .device
+@@ -256,6 +318,7 @@ impl PendingDrawType {
+                 is_smoothed,
+                 bind_group_label,
+             } => {
++                let uniform_buffer = uniform_buffer.expect("Bitmaps have uniforms");
+                 let binds = BitmapBinds::new(
+                     &descriptors.device,
+                     &descriptors.bind_layouts.bitmap,
+diff --git a/render/wgpu/src/surface.rs b/render/wgpu/src/surface.rs
+index 334bcb16f..87b073cc0 100644
+--- a/render/wgpu/src/surface.rs
++++ b/render/wgpu/src/surface.rs
+@@ -150,6 +150,7 @@ impl Surface {
+                     chunk,
+                     needs_stencil,
+                     transforms,
++                    batch,
+                 } => {
+                     transforms.copy_to(
+                         staging_belt,
+@@ -157,6 +158,22 @@ impl Surface {
+                         draw_encoder,
+                         &dynamic_transforms.buffer,
+                     );
++                    for (contents, buffer) in [
++                        (
++                            bytemuck::cast_slice::<_, u8>(&batch.vertices),
++                            &dynamic_transforms.batch_vertices,
++                        ),
++                        (
++                            bytemuck::cast_slice(&batch.indices),
++                            &dynamic_transforms.batch_indices,
++                        ),
++                    ] {
++                        if let Some(size) = wgpu::BufferSize::new(contents.len() as u64) {
++                            staging_belt
++                                .write_buffer(draw_encoder, buffer, 0, size, &descriptors.device)
++                                .copy_from_slice(contents);
++                        }
++                    }
+                     let mut render_pass =
+                         draw_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                             label: create_debug_label!(
+diff --git a/render/wgpu/src/surface/commands.rs b/render/wgpu/src/surface/commands.rs
+index 18706ef44..7bf3d9537 100644
+--- a/render/wgpu/src/surface/commands.rs
++++ b/render/wgpu/src/surface/commands.rs
+@@ -1,4 +1,5 @@
+ use crate::backend::RenderTargetMode;
++use crate::batch::{Area, Batch, OpenBatch, SmallDraw};
+ use crate::blend::TrivialBlend;
+ use crate::blend::{BlendType, ComplexBlend};
+ use crate::buffer_builder::BufferBuilder;
+@@ -17,6 +18,7 @@ use ruffle_render::pixel_bender::PixelBenderShaderHandle;
+ use ruffle_render::quality::StageQuality;
+ use ruffle_render::transform::Transform;
+ use std::mem;
++use std::ops::Range;
+ use swf::{BlendMode, Color, ColorTransform, Twips};
+ use wgpu::Backend;
+ 
+@@ -30,6 +32,18 @@ pub struct CommandRenderer<'pass, 'frame: 'pass, 'global: 'frame> {
+     render_pass: wgpu::RenderPass<'pass>,
+     needs_stencil: bool,
+     dynamic_transforms: &'global DynamicTransforms,
++    last: LastState,
++}
++
++/// What the render pass currently has set, so that draws can skip setting it again.
++/// Everything pointed to outlives the pass, so an equal address means the same object.
++#[derive(Default)]
++struct LastState {
++    pipeline: Option<*const wgpu::RenderPipeline>,
++    bind_group_2: Option<*const wgpu::BindGroup>,
++    vertices: Option<(*const wgpu::Buffer, Range<wgpu::BufferAddress>)>,
++    indices: Option<(*const wgpu::Buffer, Range<wgpu::BufferAddress>)>,
++    stencil_reference: Option<u32>,
+ }
+ 
+ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'global> {
+@@ -50,6 +64,29 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+             descriptors,
+             needs_stencil,
+             dynamic_transforms,
++            last: LastState::default(),
++        }
++    }
++
++    fn set_pipeline(&mut self, pipeline: &'frame wgpu::RenderPipeline) {
++        if self.last.pipeline != Some(std::ptr::from_ref(pipeline)) {
++            self.last.pipeline = Some(std::ptr::from_ref(pipeline));
++            self.last.bind_group_2 = None;
++            self.render_pass.set_pipeline(pipeline);
++        }
++    }
++
++    fn set_bind_group_2(&mut self, bind_group: &'pass wgpu::BindGroup) {
++        if self.last.bind_group_2 != Some(std::ptr::from_ref(bind_group)) {
++            self.last.bind_group_2 = Some(std::ptr::from_ref(bind_group));
++            self.render_pass.set_bind_group(2, bind_group, &[]);
++        }
++    }
++
++    fn set_stencil_reference(&mut self, reference: u32) {
++        if self.last.stencil_reference != Some(reference) {
++            self.last.stencil_reference = Some(reference);
++            self.render_pass.set_stencil_reference(reference);
+         }
+     }
+ 
+@@ -58,13 +95,13 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+             match self.mask_state {
+                 MaskState::NoMask => {}
+                 MaskState::DrawMaskStencil => {
+-                    self.render_pass.set_stencil_reference(self.num_masks - 1);
++                    self.set_stencil_reference(self.num_masks - 1);
+                 }
+                 MaskState::DrawMaskedContent => {
+-                    self.render_pass.set_stencil_reference(self.num_masks);
++                    self.set_stencil_reference(self.num_masks);
+                 }
+                 MaskState::ClearMaskStencil => {
+-                    self.render_pass.set_stencil_reference(self.num_masks);
++                    self.set_stencil_reference(self.num_masks);
+                 }
+             }
+         }
+@@ -91,8 +128,13 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+             } => self.render_texture(*transform_buffer, binds, *blend_mode),
+             DrawCommand::RenderShape {
+                 shape,
++                draws,
++                transform_buffer,
++            } => self.render_shape(shape, draws.clone(), *transform_buffer),
++            DrawCommand::Batch {
++                indices,
+                 transform_buffer,
+-            } => self.render_shape(shape, *transform_buffer),
++            } => self.render_batch(indices.clone(), *transform_buffer),
+             DrawCommand::DrawRect { transform_buffer } => self.draw_rect(*transform_buffer),
+             DrawCommand::DrawLine { transform_buffer } => {
+                 self.draw_lines::<false>(*transform_buffer)
+@@ -115,34 +157,28 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+ 
+     pub fn prep_color(&mut self) {
+         if self.needs_stencil {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.color.pipeline_for(self.mask_state));
++            self.set_pipeline(self.pipelines.color.pipeline_for(self.mask_state));
+         } else {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.color.stencilless_pipeline());
++            self.set_pipeline(self.pipelines.color.stencilless_pipeline());
+         }
+     }
+ 
+     pub fn prep_lines(&mut self) {
+         if self.needs_stencil {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.lines.pipeline_for(self.mask_state));
++            self.set_pipeline(self.pipelines.lines.pipeline_for(self.mask_state));
+         } else {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.lines.stencilless_pipeline());
++            self.set_pipeline(self.pipelines.lines.stencilless_pipeline());
+         }
+     }
+ 
+     pub fn prep_gradient(&mut self, bind_group: &'pass wgpu::BindGroup) {
+         if self.needs_stencil {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.gradients.pipeline_for(self.mask_state));
++            self.set_pipeline(self.pipelines.gradients.pipeline_for(self.mask_state));
+         } else {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.gradients.stencilless_pipeline());
++            self.set_pipeline(self.pipelines.gradients.stencilless_pipeline());
+         }
+ 
+-        self.render_pass.set_bind_group(2, bind_group, &[]);
++        self.set_bind_group_2(bind_group);
+     }
+ 
+     pub fn prep_bitmap(
+@@ -153,48 +189,63 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+     ) {
+         match (self.needs_stencil, render_stage3d) {
+             (true, true) => {
+-                self.render_pass
+-                    .set_pipeline(&self.pipelines.bitmap_opaque_dummy_stencil);
++                self.set_pipeline(&self.pipelines.bitmap_opaque_dummy_stencil);
+             }
+             (true, false) => {
+-                self.render_pass
+-                    .set_pipeline(self.pipelines.bitmap[blend_mode].pipeline_for(self.mask_state));
++                self.set_pipeline(self.pipelines.bitmap[blend_mode].pipeline_for(self.mask_state));
+             }
+             (false, true) => {
+-                self.render_pass.set_pipeline(&self.pipelines.bitmap_opaque);
++                self.set_pipeline(&self.pipelines.bitmap_opaque);
+             }
+             (false, false) => {
+-                self.render_pass
+-                    .set_pipeline(self.pipelines.bitmap[blend_mode].stencilless_pipeline());
++                self.set_pipeline(self.pipelines.bitmap[blend_mode].stencilless_pipeline());
+             }
+         }
+ 
+-        self.render_pass.set_bind_group(2, bind_group, &[]);
++        self.set_bind_group_2(bind_group);
+     }
+ 
+     pub fn prep_alpha_mask(&mut self, bind_group: &'pass wgpu::BindGroup) {
+         if self.needs_stencil {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.alpha_mask.pipeline_for(self.mask_state));
++            self.set_pipeline(self.pipelines.alpha_mask.pipeline_for(self.mask_state));
+         } else {
+-            self.render_pass
+-                .set_pipeline(self.pipelines.alpha_mask.stencilless_pipeline());
++            self.set_pipeline(self.pipelines.alpha_mask.stencilless_pipeline());
+         }
+ 
+-        self.render_pass.set_bind_group(2, bind_group, &[]);
++        self.set_bind_group_2(bind_group);
+     }
+ 
+     pub fn draw(
+         &mut self,
+-        vertices: wgpu::BufferSlice<'pass>,
+-        indices: wgpu::BufferSlice<'pass>,
++        vertices: (&'pass wgpu::Buffer, Range<wgpu::BufferAddress>),
++        indices: (&'pass wgpu::Buffer, Range<wgpu::BufferAddress>),
+         num_indices: u32,
+     ) {
+-        self.render_pass.set_vertex_buffer(0, vertices);
+-        self.render_pass
+-            .set_index_buffer(indices, wgpu::IndexFormat::Uint32);
++        self.draw_range(vertices, indices, 0..num_indices);
++    }
++
++    fn draw_range(
++        &mut self,
++        vertices: (&'pass wgpu::Buffer, Range<wgpu::BufferAddress>),
++        indices: (&'pass wgpu::Buffer, Range<wgpu::BufferAddress>),
++        range_to_draw: Range<u32>,
++    ) {
++        let (buffer, range) = vertices;
++        let key = Some((std::ptr::from_ref(buffer), range.clone()));
++        if self.last.vertices != key {
++            self.last.vertices = key;
++            self.render_pass.set_vertex_buffer(0, buffer.slice(range));
++        }
+ 
+-        self.render_pass.draw_indexed(0..num_indices, 0, 0..1);
++        let (buffer, range) = indices;
++        let key = Some((std::ptr::from_ref(buffer), range.clone()));
++        if self.last.indices != key {
++            self.last.indices = key;
++            self.render_pass
++                .set_index_buffer(buffer.slice(range), wgpu::IndexFormat::Uint32);
++        }
++
++        self.render_pass.draw_indexed(range_to_draw, 0, 0..1);
+     }
+ 
+     pub fn render_bitmap(
+@@ -228,8 +279,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+ 
+         self.draw(
+-            self.descriptors.quad.vertices_pos.slice(..),
+-            self.descriptors.quad.indices.slice(..),
++            whole(&self.descriptors.quad.vertices_pos),
++            whole(&self.descriptors.quad.indices),
+             6,
+         );
+         if cfg!(feature = "render_debug_labels") {
+@@ -255,8 +306,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+ 
+         self.draw(
+-            self.descriptors.quad.vertices_pos.slice(..),
+-            self.descriptors.quad.indices.slice(..),
++            whole(&self.descriptors.quad.vertices_pos),
++            whole(&self.descriptors.quad.indices),
+             6,
+         );
+         if cfg!(feature = "render_debug_labels") {
+@@ -267,6 +318,7 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+     pub fn render_shape(
+         &mut self,
+         shape: &'frame ShapeHandle,
++        draws: Range<usize>,
+         transform_buffer: wgpu::DynamicOffset,
+     ) {
+         if cfg!(feature = "render_debug_labels") {
+@@ -274,7 +326,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         }
+ 
+         let mesh = as_mesh(shape);
+-        for draw in &mesh.draws {
++        let (vertex_buffer, index_buffer) = mesh.buffers.get(&self.descriptors.device);
++        for draw in &mesh.draws[draws] {
+             let num_indices = if self.mask_state != MaskState::DrawMaskStencil
+                 && self.mask_state != MaskState::ClearMaskStencil
+             {
+@@ -305,8 +358,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+             );
+ 
+             self.draw(
+-                mesh.vertex_buffer.slice(draw.vertices.clone()),
+-                mesh.index_buffer.slice(draw.indices.clone()),
++                (vertex_buffer, draw.vertices.clone()),
++                (index_buffer, draw.indices.clone()),
+                 num_indices,
+             );
+         }
+@@ -315,6 +368,18 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         }
+     }
+ 
++    fn render_batch(&mut self, indices: Range<u32>, transform_buffer: wgpu::DynamicOffset) {
++        self.prep_color();
++        let dynamic = self.dynamic_transforms;
++        self.render_pass
++            .set_bind_group(1, &dynamic.bind_group, &[transform_buffer]);
++        self.draw_range(
++            whole(&dynamic.batch_vertices),
++            whole(&dynamic.batch_indices),
++            indices,
++        );
++    }
++
+     pub fn render_alpha_mask(
+         &mut self,
+         _maskee: &PoolOrArcTexture,
+@@ -335,8 +400,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+ 
+         self.draw(
+-            self.descriptors.quad.vertices_pos.slice(..),
+-            self.descriptors.quad.indices.slice(..),
++            whole(&self.descriptors.quad.vertices_pos),
++            whole(&self.descriptors.quad.indices),
+             6,
+         );
+ 
+@@ -358,8 +423,8 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+ 
+         self.draw(
+-            self.descriptors.quad.vertices_pos_color.slice(..),
+-            self.descriptors.quad.indices.slice(..),
++            whole(&self.descriptors.quad.vertices_pos_color),
++            whole(&self.descriptors.quad.indices),
+             6,
+         );
+         if cfg!(feature = "render_debug_labels") {
+@@ -380,11 +445,11 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+ 
+         self.draw(
+-            self.descriptors.quad.vertices_pos_color.slice(..),
++            whole(&self.descriptors.quad.vertices_pos_color),
+             if RECT {
+-                self.descriptors.quad.indices_line_rect.slice(..)
++                whole(&self.descriptors.quad.indices_line_rect)
+             } else {
+-                self.descriptors.quad.indices_line.slice(..)
++                whole(&self.descriptors.quad.indices_line)
+             },
+             if RECT { 5 } else { 2 },
+         );
+@@ -399,25 +464,25 @@ impl<'pass, 'frame: 'pass, 'global: 'frame> CommandRenderer<'pass, 'frame, 'glob
+         );
+         self.num_masks += 1;
+         self.mask_state = MaskState::DrawMaskStencil;
+-        self.render_pass.set_stencil_reference(self.num_masks - 1);
++        self.set_stencil_reference(self.num_masks - 1);
+     }
+ 
+     pub fn activate_mask(&mut self) {
+         debug_assert!(self.num_masks > 0 && self.mask_state == MaskState::DrawMaskStencil);
+         self.mask_state = MaskState::DrawMaskedContent;
+-        self.render_pass.set_stencil_reference(self.num_masks);
++        self.set_stencil_reference(self.num_masks);
+     }
+ 
+     pub fn deactivate_mask(&mut self) {
+         debug_assert!(self.num_masks > 0 && self.mask_state == MaskState::DrawMaskedContent);
+         self.mask_state = MaskState::ClearMaskStencil;
+-        self.render_pass.set_stencil_reference(self.num_masks);
++        self.set_stencil_reference(self.num_masks);
+     }
+ 
+     pub fn pop_mask(&mut self) {
+         debug_assert!(self.num_masks > 0 && self.mask_state == MaskState::ClearMaskStencil);
+         self.num_masks -= 1;
+-        self.render_pass.set_stencil_reference(self.num_masks);
++        self.set_stencil_reference(self.num_masks);
+         if self.num_masks == 0 {
+             self.mask_state = MaskState::NoMask;
+         } else {
+@@ -439,6 +504,7 @@ pub enum Chunk {
+         chunk: Vec<DrawCommand>,
+         needs_stencil: bool,
+         transforms: BufferBuilder,
++        batch: Batch,
+     },
+     Blend {
+         texture: PoolOrArcTexture,
+@@ -476,6 +542,12 @@ pub enum DrawCommand {
+     },
+     RenderShape {
+         shape: ShapeHandle,
++        draws: Range<usize>,
++        transform_buffer: wgpu::DynamicOffset,
++    },
++    /// Merged draws, which are in place already. The transform does nothing.
++    Batch {
++        indices: Range<u32>,
+         transform_buffer: wgpu::DynamicOffset,
+     },
+     DrawRect {
+@@ -547,8 +619,15 @@ struct WgpuCommandHandler<'a> {
+     result: Vec<Chunk>,
+     current: Vec<DrawCommand>,
+     transforms: BufferBuilder,
++    batch: Batch,
++    /// Where the transform that does nothing is, once something needed it.
++    identity: Option<wgpu::DynamicOffset>,
++    open_batch: Option<OpenBatch>,
++    unit_square: SmallDraw,
+     needs_stencil: bool,
+     num_masks: i32,
++    /// Whether draws go to the stencil, which leaves out some parts of shapes.
++    is_drawing_mask: bool,
+ }
+ 
+ impl<'a> WgpuCommandHandler<'a> {
+@@ -588,8 +667,13 @@ impl<'a> WgpuCommandHandler<'a> {
+             result: vec![],
+             current: vec![],
+             transforms,
++            batch: Batch::default(),
++            identity: None,
++            open_batch: None,
++            unit_square: SmallDraw::unit_square(),
+             needs_stencil: false,
+             num_masks: 0,
++            is_drawing_mask: false,
+         }
+     }
+ 
+@@ -620,6 +704,7 @@ impl<'a> WgpuCommandHandler<'a> {
+                 chunk: current,
+                 needs_stencil,
+                 transforms,
++                batch: mem::take(&mut self.batch),
+             });
+         }
+ 
+@@ -630,27 +715,26 @@ impl<'a> WgpuCommandHandler<'a> {
+         &mut self,
+         matrix: Matrix,
+         color_transform: ColorTransform,
++        area: Option<Area>,
+         command_builder: impl FnOnce(wgpu::DynamicOffset) -> DrawCommand,
+     ) {
+-        let transform = Transforms {
+-            world_matrix: [
+-                [matrix.a, matrix.b, 0.0, 0.0],
+-                [matrix.c, matrix.d, 0.0, 0.0],
+-                [0.0, 0.0, 1.0, 0.0],
+-                [
+-                    matrix.tx.to_pixels() as f32,
+-                    matrix.ty.to_pixels() as f32,
+-                    0.0,
+-                    1.0,
+-                ],
+-            ],
+-            mult_color: color_transform.mult_rgba_normalized(),
+-            add_color: color_transform.add_rgba_normalized(),
+-        };
++        let transform = to_transforms(matrix, &color_transform);
+         if let Ok(transform_range) = self.transforms.add(&[transform]) {
+-            self.current.push(command_builder(
+-                transform_range.start as wgpu::DynamicOffset,
+-            ));
++            let command = command_builder(transform_range.start as wgpu::DynamicOffset);
++            match (&mut self.open_batch, area) {
++                (Some(batch), Some(area)) => {
++                    let index = batch.index;
++                    if batch.move_ahead(area.transform(&transform)) {
++                        self.current.insert(index, command);
++                    } else {
++                        self.current.push(command);
++                    }
++                }
++                _ => {
++                    self.open_batch = None;
++                    self.current.push(command);
++                }
++            }
+         } else {
+             self.result.push(Chunk::Draw {
+                 chunk: mem::take(&mut self.current),
+@@ -659,7 +743,10 @@ impl<'a> WgpuCommandHandler<'a> {
+                     &mut self.transforms,
+                     BufferBuilder::new_for_uniform(&self.descriptors.limits),
+                 ),
++                batch: mem::take(&mut self.batch),
+             });
++            self.identity = None;
++            self.open_batch = None;
+             self.transforms
+                 .set_buffer_limit(self.dynamic_transforms.buffer.size());
+             let transform_range = self
+@@ -673,6 +760,60 @@ impl<'a> WgpuCommandHandler<'a> {
+     }
+ }
+ 
++fn to_transforms(matrix: Matrix, color_transform: &ColorTransform) -> Transforms {
++    Transforms {
++        world_matrix: [
++            [matrix.a, matrix.b, 0.0, 0.0],
++            [matrix.c, matrix.d, 0.0, 0.0],
++            [0.0, 0.0, 1.0, 0.0],
++            [
++                matrix.tx.to_pixels() as f32,
++                matrix.ty.to_pixels() as f32,
++                0.0,
++                1.0,
++            ],
++        ],
++        mult_color: color_transform.mult_rgba_normalized(),
++        add_color: color_transform.add_rgba_normalized(),
++    }
++}
++
++impl WgpuCommandHandler<'_> {
++    /// Adds a draw to the merged ones. Returns false if that isn't possible.
++    fn add_to_batch(&mut self, draw: &SmallDraw, transform: &Transforms) -> bool {
++        if self.is_drawing_mask {
++            return false;
++        }
++        let transform_buffer = match self.identity {
++            Some(identity) => identity,
++            None => {
++                let identity = to_transforms(Matrix::IDENTITY, &ColorTransform::IDENTITY);
++                let Ok(range) = self.transforms.add(&[identity]) else {
++                    return false;
++                };
++                *self.identity.insert(range.start as wgpu::DynamicOffset)
++            }
++        };
++        let Some((added, area)) = self.batch.add(draw, transform) else {
++            return false;
++        };
++        if let Some(batch) = &mut self.open_batch
++            && batch.merge(area)
++            && let Some(DrawCommand::Batch { indices, .. }) = self.current.get_mut(batch.index)
++        {
++            debug_assert_eq!(indices.end, added.start);
++            indices.end = added.end;
++        } else {
++            self.open_batch = Some(OpenBatch::new(self.current.len(), area));
++            self.current.push(DrawCommand::Batch {
++                indices: added,
++                transform_buffer,
++            });
++        }
++        true
++    }
++}
++
+ impl CommandHandler for WgpuCommandHandler<'_> {
+     fn blend(&mut self, commands: CommandList, blend_mode: RenderBlendMode) {
+         let surface = Surface::new(
+@@ -752,6 +893,7 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+                 self.add_to_current(
+                     transform.matrix,
+                     transform.color_transform,
++                    None,
+                     |transform_buffer| DrawCommand::RenderTexture {
+                         _texture: texture,
+                         binds: bind_group,
+@@ -769,7 +911,10 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+                             &mut self.transforms,
+                             BufferBuilder::new_for_uniform(&self.descriptors.limits),
+                         ),
++                        batch: mem::take(&mut self.batch),
+                     });
++                    self.identity = None;
++            self.open_batch = None;
+                 }
+                 self.transforms
+                     .set_buffer_limit(self.dynamic_transforms.buffer.size());
+@@ -804,7 +949,8 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+                 texture.texture.height() as f32,
+             );
+         }
+-        self.add_to_current(matrix, transform.color_transform, |transform_buffer| {
++        let area = Some(Area::UNIT_SQUARE);
++        self.add_to_current(matrix, transform.color_transform, area, |transform_buffer| {
+             DrawCommand::RenderBitmap {
+                 bitmap,
+                 transform_buffer,
+@@ -823,7 +969,7 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+                 texture.texture.height() as f32,
+             );
+         }
+-        self.add_to_current(matrix, transform.color_transform, |transform_buffer| {
++        self.add_to_current(matrix, transform.color_transform, None, |transform_buffer| {
+             DrawCommand::RenderBitmap {
+                 bitmap,
+                 transform_buffer,
+@@ -835,20 +981,46 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+     }
+ 
+     fn render_shape(&mut self, shape: ShapeHandle, transform: Transform) {
+-        self.add_to_current(
+-            transform.matrix,
+-            transform.color_transform,
+-            |transform_buffer| DrawCommand::RenderShape {
+-                shape,
+-                transform_buffer,
+-            },
+-        );
++        let transforms = to_transforms(transform.matrix, &transform.color_transform);
++        let draws = &as_mesh(&shape).draws;
++        let mut rest = 0;
++        while rest < draws.len() {
++            if let Some(small) = &draws[rest].small
++                && self.add_to_batch(small, &transforms)
++            {
++                rest += 1;
++                continue;
++            }
++            let start = rest;
++            rest += 1;
++            while rest < draws.len() && (self.is_drawing_mask || draws[rest].small.is_none()) {
++                rest += 1;
++            }
++            self.add_to_current(
++                transform.matrix,
++                transform.color_transform,
++                Some(as_mesh(&shape).area),
++                |transform_buffer| DrawCommand::RenderShape {
++                    shape: shape.clone(),
++                    draws: start..rest,
++                    transform_buffer,
++                },
++            );
++        }
+     }
+ 
+     fn draw_rect(&mut self, color: Color, matrix: Matrix) {
++        let color = ColorTransform::multiply_from(color);
++        let square = mem::replace(&mut self.unit_square, SmallDraw::empty());
++        let is_added = self.add_to_batch(&square, &to_transforms(matrix, &color));
++        self.unit_square = square;
++        if is_added {
++            return;
++        }
+         self.add_to_current(
+             matrix,
+-            ColorTransform::multiply_from(color),
++            color,
++            Some(Area::UNIT_SQUARE),
+             |transform_buffer| DrawCommand::DrawRect { transform_buffer },
+         );
+     }
+@@ -864,6 +1036,7 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+             self.add_to_current(
+                 matrix,
+                 ColorTransform::multiply_from(color),
++                None,
+                 |transform_buffer| DrawCommand::DrawLine { transform_buffer },
+             );
+         }
+@@ -880,28 +1053,37 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+             self.add_to_current(
+                 matrix,
+                 ColorTransform::multiply_from(color),
++                None,
+                 |transform_buffer| DrawCommand::DrawLineRect { transform_buffer },
+             );
+         }
+     }
+ 
+     fn push_mask(&mut self) {
++        self.open_batch = None;
++        self.is_drawing_mask = true;
+         self.needs_stencil = true;
+         self.num_masks += 1;
+         self.current.push(DrawCommand::PushMask);
+     }
+ 
+     fn activate_mask(&mut self) {
++        self.open_batch = None;
++        self.is_drawing_mask = false;
+         self.needs_stencil = true;
+         self.current.push(DrawCommand::ActivateMask);
+     }
+ 
+     fn deactivate_mask(&mut self) {
++        self.open_batch = None;
++        self.is_drawing_mask = true;
+         self.needs_stencil = true;
+         self.current.push(DrawCommand::DeactivateMask);
+     }
+ 
+     fn pop_mask(&mut self) {
++        self.open_batch = None;
++        self.is_drawing_mask = false;
+         self.needs_stencil = true;
+         self.num_masks -= 1;
+         self.current.push(DrawCommand::PopMask);
+@@ -969,7 +1151,7 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+                 label: None,
+             });
+ 
+-        self.add_to_current(matrix, Default::default(), |transform_buffer| {
++        self.add_to_current(matrix, Default::default(), None, |transform_buffer| {
+             DrawCommand::RenderAlphaMask {
+                 maskee,
+                 mask,
+@@ -979,3 +1161,7 @@ impl CommandHandler for WgpuCommandHandler<'_> {
+         });
+     }
+ }
++
++fn whole(buffer: &wgpu::Buffer) -> (&wgpu::Buffer, Range<wgpu::BufferAddress>) {
++    (buffer, 0..buffer.size())
++}
+diff --git a/swf/src/avm1.rs b/swf/src/avm1.rs
+index 40209f4a6..934ca04c3 100644
+--- a/swf/src/avm1.rs
++++ b/swf/src/avm1.rs
+@@ -1,4 +1,4 @@
+-pub(crate) mod opcode;
++pub mod opcode;
+ pub mod read;
+ pub mod types;
+ pub mod write;
 diff --git a/web/packages/core/tools/build_wasm.ts b/web/packages/core/tools/build_wasm.ts
 index 5ccba923a..23bf9f63e 100644
 --- a/web/packages/core/tools/build_wasm.ts
