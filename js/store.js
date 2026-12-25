@@ -13,10 +13,10 @@ const pump=async(bytes,kind)=>new Uint8Array(await new Response(new Blob([bytes]
 async function unzip(buf){
  const v=new DataView(buf),u=new Uint8Array(buf),out=[];let e=buf.byteLength-22;
  while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
- if(e<0)throw Error('That is not a zip file.');
+ if(e<0)throw Error('it is not a complete zip file');
  let n=v.getUint16(e+10,true),p=v.getUint32(e+16,true);
  while(n--){
-  if(v.getUint32(p,true)!==0x02014b50)throw Error('The zip looks damaged.');
+  if(v.getUint32(p,true)!==0x02014b50)throw Error('the file looks damaged');
   const how=v.getUint16(p+10,true),size=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),at=v.getUint32(p+42,true);
   const name=new TextDecoder().decode(u.subarray(p+46,p+46+nl)),start=at+30+v.getUint16(at+26,true)+v.getUint16(at+28,true),raw=u.subarray(start,start+size);
   if(name.endsWith('.swf'))out.push([name,how?await pump(raw,'deflate-raw'):raw.slice()]);
@@ -35,12 +35,21 @@ function setStageHeight(src,px){
  for(let i=0;i<n;i++){const bit=5+3*n+i,at=8+(bit>>3),m=1<<(7-bit%8);if(val>>(n-1-i)&1)b[at]|=m;else b[at]&=~m}
  return b;
 }
+/* Read each zip completely before storing anything, and store its files in one go, so a bad zip or a full phone changes nothing. */
 async function addZips(files){
- let count=0;
+ const added=new Set(),bad=[];
  for(const f of files){
   say('Reading '+f.name+'…');
-  for(const[name,data]of await unzip(await f.arrayBuffer())){const i=name.indexOf(CDN+'/');if(i<0)continue;await putFile(name.slice(i+CDN.length+1),await inflateSwf(data));count++}
+  try{
+   const got=[];
+   for(const[name,data]of await unzip(await f.arrayBuffer().catch(()=>{throw Error('it could not be read')}))){const i=name.indexOf(CDN+'/');if(i>=0)got.push([name.slice(i+CDN.length+1),await inflateSwf(data)])}
+   const ids=Object.keys(GAMES).filter(id=>got.some(([k])=>k===GAMES[id].root||k.endsWith(`/${GAMES[id].file}.v${GAMES[id].ver}.swf`)));
+   if(!ids.length)throw Error('it is not one of the two games');
+   for(const id of ids)if(!got.some(([k])=>k===GAMES[id].root)||!got.some(([k])=>k.endsWith(`/${GAMES[id].file}.v${GAMES[id].ver}.swf`)))throw Error('part of the game is missing from it');
+   try{await tx('files','readwrite',s=>{for(const[k,v]of got)s.put(v,k)})}catch(e){throw Error(e?.name==='QuotaExceededError'?'there is not enough free space':'it could not be stored')}
+   ids.forEach(id=>added.add(id));
+  }catch(e){dbg('zip',f.name,e.message);bad.push(`${f.name} was not added: ${/fetch|decompress|corrupt|network|offset|invalid/i.test(e.message)?'the file looks damaged':e.message}.`)}
  }
- if(!count)throw Error('No game files found in there.');
+ if(bad.length)throw Error((added.size?'Added '+[...added].map(id=>GAMES[id].name||id).join(' and ')+'. ':'')+bad.join(' '));
  try{await navigator.storage?.persist?.()}catch(e){}
 }

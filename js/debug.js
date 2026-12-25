@@ -1,7 +1,7 @@
 'use strict';
 /* ---- debug log ----
  The last few minutes of taps, game events, errors and speed, kept only on this device until the player copies it. */
-const VERSION_NAME='v7',trail=[],LOGKEY='pfp-log';let before='';try{before=localStorage.getItem(LOGKEY)||''}catch(e){}
+const VERSION_NAME='v8',trail=[],LOGKEY='pfp-log';let before='';try{before=localStorage.getItem(LOGKEY)||''}catch(e){}
 const born=performance.now();
 function dbg(...a){trail.push(((performance.now()-born)/1000).toFixed(1)+' '+a.join(' '));if(trail.length>400)trail.splice(0,100)}
 const keepLog=()=>{try{localStorage.setItem(LOGKEY,trail.slice(-200).join('\n'))}catch(e){}};
@@ -16,3 +16,4 @@ async function copyLog(){
  const t=['Pocket Flash Player '+VERSION_NAME,navigator.userAgent,`screen ${innerWidth}x${innerHeight} dpr ${realDpr} insets ${i} standalone ${!!navigator.standalone}`,`layout ${shape} graphics ${gfx} game ${current}`,'--- this visit',...trail,'--- visit before',before].join('\n');
  try{await navigator.clipboard.writeText(t);return true}catch(e){prompt('Copy this text:',t);return false}
 }
+$('ver').textContent='Version '+VERSION_NAME.slice(1)+'.';

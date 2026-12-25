@@ -12,7 +12,9 @@ const RIGHT=[act('Upgrade','u','KeyU'),act('Sell','r','KeyR'),act('THEL','t','Ke
 /* Freeze the game while its menu is open. */
 let freeze=0;
 function openMenu(){dbg('menu');const wait=aim?120:0;letGo();saveNow();$('sheet').hidden=false;clearTimeout(freeze);freeze=setTimeout(()=>{try{player?.ruffle().suspend()}catch(e){}},wait)}
-function closeMenu(){clearTimeout(freeze);$('sheet').hidden=true;wakeSound();try{player?.ruffle().resume()}catch(e){}}
+function closeMenu(){clearTimeout(freeze);$('sheet').hidden=true;wakeSound();try{player?.ruffle().resume()}catch(e){}
+ /* The key that ends building may not have reached a game that was already frozen. */
+ if(wide)setTimeout(()=>{if(player&&building&&!aim)tapKey('Escape','Escape')},150)}
 /* Ruffle starts the game again by itself when the page comes back, so hold it while the menu is open. */
 const holdPause=()=>{if(player&&!$('sheet').hidden)try{player.ruffle().suspend()}catch(e){}};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const t of[0,100,400])setTimeout(holdPause,t)});

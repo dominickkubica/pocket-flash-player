@@ -5,6 +5,8 @@ let player=null,ruffle=null,wake=null,mag=1,tall=false,px=0,py=0,turned=false;
 let wide=null;
 /* Which of the game's lower panels is showing: 2 is the structure buttons, higher is something selected, 0 is not known. */
 let panel=0;
+/* When the game's menu was last seen, and when the structure buttons last came back after a selection. */
+let menuAt=-1e9,shopAt=-1e9;const inMenu=()=>performance.now()-menuAt<400;
 /* Whether the game itself is in build mode. */
 let building=false;
 const loadRuffle=()=>ruffle||(ruffle=new Promise((ok,no)=>{
@@ -14,21 +16,23 @@ const loadRuffle=()=>ruffle||(ruffle=new Promise((ok,no)=>{
 const stayAwake=async()=>{try{if(player&&!document.hidden)wake=await navigator.wakeLock?.request('screen')}catch(e){}};
 /* Counts launches, so one that was quit while still loading does not start late. */
 let run=0;
+/* Ruffle says nothing when a save does not fit. */
+const roomToSave=()=>{try{localStorage.setItem('pfp-probe','x'.repeat(20000));localStorage.removeItem('pfp-probe');return true}catch(e){return false}};
 /* Ruffle cannot retry its own failed download, so the next start needs a fresh page. */
 let stale=false;
 async function launch(id){
  if(player)return;if(stale){try{sessionStorage.setItem('pfp-again',id)}catch(e){}return location.reload()}dbg('launch',id,shape,gfx);const mine=++run;current=id;claim();try{localStorage.setItem('pfp-last',id)}catch(e){}log.length=0;mag=1;tall=false;$('mTall').textContent='Show Lower Panel';RIGHT.find(d=>d.label==='Magnify').el.setAttribute('aria-pressed',false);
  const p=$('play');p.hidden=false;$('home').hidden=true;try{(p.requestFullscreen||p.webkitRequestFullscreen)?.call(p)?.catch?.(()=>{})}catch(e){}
  $('sheet').hidden=true;$('loading').hidden=false;$('mTall').hidden=!GAMES[id].tall||shape==='phone';
- wide=shape==='phone'?measure():null;panel=0;building=false;
+ wide=shape==='phone'?measure():null;panel=0;building=false;menuAt=shopAt=-1e9;
  try{
   const R=await loadRuffle();if(mine!==run)return;player=window.__player=R.createPlayer();$('mount').replaceChildren(player);{const st=document.createElement('style');st.textContent='#play-button,#unmute-overlay{display:none!important}';player.shadowRoot?.append(st)}layout();stayAwake();
   const p2=player;
   await p2.ruffle().load({url:`http://${CDN}/${GAMES[id].root}`,allowScriptAccess:false,quality:GFX[gfx].quality,...(GFX[gfx].renderer&&{preferredRenderer:GFX[gfx].renderer}),...window.__cfg});
   /* Quit while it was still loading: shut the late starter down. */
   if(mine!==run){document.body.append(p2);p2.remove();return}
-  player.ruffle().traceObserver=t=>{const m=/^pfp-panel:(\d+)$/.exec(t);if(m){panel=+m[1];dbg('panel',panel)}else if(/^pfp-idle:/.test(t))buildState(t!=='pfp-idle:true')};
-  $('loading').hidden=true;say('');watch();holdPause();
+  player.ruffle().traceObserver=t=>{const m=/^pfp-panel:(\d+)$/.exec(t);if(t==='pfp-menu:true')menuAt=performance.now();else if(m){if(panel>3&&+m[1]===2)shopAt=performance.now();panel=+m[1];dbg('panel',panel)}else if(/^pfp-idle:/.test(t))buildState(t!=='pfp-idle:true')};
+  $('loading').hidden=true;say(roomToSave()?'':'This iPhone is out of space, so progress may not be saved.');watch();holdPause();
  }catch(e){if(mine!==run)return;dbg('START FAILED',e.message||e);quit();if(/load|fetch|network|wasm/i.test(e.message||e)){stale=true;say('The Flash player did not finish downloading. Check your connection, then tap the game again.')}else say('Could not start: '+(e.message||e))}
 }
 /* Two copies of the player would overwrite each other's progress, so the newest one takes over and the older one stops without saving. */

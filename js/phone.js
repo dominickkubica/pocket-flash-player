@@ -34,8 +34,16 @@ const PhoneLayout=(()=>{
  /* Reports to the page whenever the game starts or stops building. */
  const watcher=id=>{const tell=[...str('o'),...get('b'),0x1d,...str('pfp-idle:'),...get('b'),0x47,0x26],head=[...str('b'),...BUILDING,0x1d,...get('b'),...get('o'),0x66];
   return clip(id,[[script(head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],[]])};
- /* An invisible disc that makes a small structure easier to tap, switched off while building so it never blocks a spot. */
- const halo=(id,disc)=>clip(id,[[put(1,disc),script(get('this'),str('_visible'),BUILDING,[0x4f])],[],[]]);
+ /* An invisible disc that makes a small structure easier to tap. Only the one nearest the pointer is switched on, so in a tight group
+    a neighbour never takes the tap, and none is on while building, so it never blocks a spot.
+    d = distance squared; if (_root.pfpN == this || _root.pfpN is gone || d < _root.pfpD) this one becomes the nearest. */
+ const of=(o,k)=>[...get(o),...str(k),0x4e],sq=k=>[...of('this',k),0x4c,0x0c],near=[...of('_root','pfpN'),...get('this'),0x49];
+ const halo=(id,disc)=>{
+  const take=[...get('_root'),...str('pfpN'),...get('this'),0x4f,...get('_root'),...str('pfpD'),...get('d'),0x4f];
+  const think=script(str('d'),sq('_xmouse'),sq('_ymouse'),[0x47,0x1d],near,of('_root','pfpN'),str('_visible'),[0x4e,0x96,1,0,3,0x66,0x61],get('d'),of('_root','pfpD'),[0x48,0x61,0x12,0x9d,2,0,take.length&255,take.length>>8],take,get('this'),str('_visible'),near,BUILDING,[0x60,0x4f]);
+  return clip(id,[[put(1,disc),think],[think]])};
+ /* Tells the page that the game's menu is on screen. */
+ const menuSign=id=>clip(id,[[script(str('pfp-menu:'),of('_parent','_visible'),[0x47,0x26])],[],[],[]]);
  const put=(depth,id)=>tag(26,Uint8Array.from([6,depth&255,depth>>8,id&255,id>>8,...matrix({sx:1,sy:1,x:0,y:0})]));
  function stage(b,w,h){const o=bits();o.w(17,5);o.w(0,17);o.w(w*20,17);o.w(0,17);o.w(h*20,17);const s=head(b);return setLen(cat([b.subarray(0,8),Uint8Array.from(o.out()),b.subarray(s-4,s),walk(b,s,b.length,c=>c===9?tag(9,Uint8Array.of(0,0,0)):undefined)]))}
  /* Structure buttons: two columns against the right edge, E columns clear of it. The buttons are 55 x 72 in the original. */
@@ -49,8 +57,14 @@ const PhoneLayout=(()=>{
  const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[200,275,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
  /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
  const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st+137&&y>360)};
- /* The publisher's logo film covers only the original 700 columns: enlarge it to fill the screen. */
- function intro(b,W){const s=head(b),k=W/700,grow=move(o=>o.name==='stinger'?{sx:k,sy:k,y:-250*(k-1)}:null);return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>isPlace(c)?grow(c,b,q,n):undefined)]))}
+ /* Skip the publisher's logo film: keep only its first frame's stop and its last frame's script, which tells the game it has finished. */
+ function intro(b){
+  const s=head(b),gone=new Uint8Array(0);
+  return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
+   if(c!==39)return;const last=u16(b,q+2);
+   return tag(39,cat([Uint8Array.of(b[q],b[q+1],2,0),walk(b,q+4,n,(c2,q2,n2,fr)=>c2===12&&(fr===1||fr===last)||c2===0||c2===1&&(fr===2||fr===last+1)?undefined:gone)]));
+  })]));
+ }
  /* Zoom to 300% instead of 100%, zoom faster, and let a drag move the map exactly with the finger. Same-length changes to the game's own code. */
  const MAXZOOM=300;
  function camera(b){
@@ -108,7 +122,7 @@ const PhoneLayout=(()=>{
   const noteAt=f=>f in NOTE?[g.x-404,Math.min(440,top+(NOTE[f]>>1)*g.step+12)]:[g.x-450,f>18?150:225];
   /* Their arrows pointed at the old buttons. */
   const note=move(o=>!o.id||(box[o.id]&&box[o.id][1]-box[o.id][0]<30)?{x:-3000}:null),infoId=(parts[ids.mcUI]||[]).find(o=>o.name==='mcInfo')?.id;
-  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006;
+  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006,MENU=60007,menuId=+Object.keys(parts).find(k=>parts[k].some(o=>o.name==='mcPages'));
   let placed=false,discs=false;
   return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
    if(isPlace(c))return root(c,b,q,n);
@@ -129,6 +143,7 @@ const PhoneLayout=(()=>{
     /* The mission note folds into a "?" that belongs beside the speed buttons. */
     const by=ex[id]==='missionReminder'?L+180*T-180:off,sh=shade(by);
     return sprite(q,n,(c2,b2,q2,n2,f)=>isPlace(c2)?sh(c2,b2,q2,n2):c2===1&&f===2?cat([slide(by),Uint8Array.of(64,0)]):undefined)}
+   if(id===menuId){let first=true;return cat([menuSign(MENU),sprite(q,n,(c2,b2,q2,n2)=>{if(isPlace(c2))return panel(c2,b2,q2,n2);if(c2===1&&first){first=false;return cat([put(901,MENU),show])}})])}
    if(/^(mainMenu|paused|cover)$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?panel(c2,b2,q2,n2):undefined);
   })]));
  }

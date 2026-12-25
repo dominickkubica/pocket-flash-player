@@ -16,17 +16,19 @@ function measure(){
  return{W,L:side,R:side,E:cutRight?s.r*u:0};
 }
 /* A touch point in the game's 500-row space, against the structure buttons. */
-const toStage=(x,y)=>[x/view.offsetWidth*wide.W,y/view.offsetHeight*500,wide];
-const shopHit=(x,y)=>wide&&panel<3?PhoneLayout.hit(...toStage(x,y)):null;
+const toStage=(x,y)=>[(x-view.offsetLeft)/view.offsetWidth*wide.W,(y-view.offsetTop)/view.offsetHeight*500,wide];
+const shopHit=(x,y)=>wide&&panel<3&&!inMenu()?PhoneLayout.hit(...toStage(x,y)):null;
 const actionHit=(x,y)=>wide&&panel>3?PhoneLayout.action(...toStage(x,y)):null;
 const covered=(x,y)=>!!wide&&PhoneLayout.covered(...toStage(x,y));
-const fromStage=h=>({x:h.x/wide.W*view.offsetWidth,y:h.y/500*view.offsetHeight});
+const fromStage=h=>({x:view.offsetLeft+h.x/wide.W*view.offsetWidth,y:view.offsetTop+h.y/500*view.offsetHeight});
 function layout(){
  if($('play').hidden)return;
  const{vw,t,W,H,l,r,b}=screenBox(),P=$('play').style,G=6,fill=shape!=='original';turned=t;
  P.width=W+'px';P.height=H+'px';P.transform=turned?`translateX(${vw}px) rotate(90deg)`:'none';
  const g=GAMES[current],rows=tall?g.tall:g.rows;let bw=W,bh=H;
  if(!fill){const side=Math.max(l,r)+50;bh=Math.min(H,(W-2*side)*rows/700);bw=bh*700/rows}
+ /* The game's shape is fixed when it starts: after turning the phone, add black edges instead of stretching it. */
+ else if(wide&&Math.abs(W/H*500/wide.W-1)>.04){const k=wide.W/500;bw=Math.min(W,H*k);bh=bw/k}
  const bx=(W-bw)/2,by=(H-bh)/2,w=bw*mag,h=bh*mag;
  Object.assign($('view').style,{left:bx+'px',top:by+'px',width:bw+'px',height:bh+'px'});
  px=Math.min(0,Math.max(bw-w,px));py=Math.min(0,Math.max(bh-h,py));

@@ -6,6 +6,9 @@ const say=t=>{$('status').textContent=t};
 const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
 /* The last game played leads as a large card; the others follow as rows. */
 async function home(){
+ try{await showGames()}catch(e){dbg('HOME',e?.name,e?.message);say('This iPhone is not letting the player open its storage. Close it fully and open it again. Private tabs do not work.')}
+}
+async function showGames(){
  const list=[];let last='';try{last=localStorage.getItem('pfp-last')||''}catch(e){}
  for(const id in GAMES){const g=GAMES[id];list.push({id,g,ready:!!(await getFile(g.root))&&!!(await getFile(`zones/pub/${g.gid}/${g.file}.v${g.ver}.swf`))})}
  const lead=list.find(x=>x.ready&&x.id===last)||list.find(x=>x.ready),out=[];
