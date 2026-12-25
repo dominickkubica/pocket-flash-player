@@ -95,13 +95,15 @@ const Upscale=(()=>{
   /* The doublings keep old pixels on the grid's corners; take the middle of each four so nothing moves. */
   for(let y=H-13;y>=13;y--)for(let x=W-13,k=y*W+x;x>=13;x--,k--){const i=k-2*W-2,v=T[i];if(v===T[i+1]&&v===T[i+W]&&v===T[i+W+1]){T[k]=v;continue}for(let q=i*4,z=k*4,e=z+4;z<e;q++,z++)t[z]=t[q]+t[q+4]+t[q+R]+t[q+R+4]+2>>2}
   return crisp(t,W,16,16,w*4,h*4)}
+ /* Turn a picture's colours to deep sapphire: greys, blacks and highlights stay, and anything coloured becomes blue of the same strength. */
+ const sapphire=d=>{for(let i=0;i<d.length;i+=4){const lo=Math.min(d[i],d[i+1],d[i+2]),c=Math.max(d[i],d[i+1],d[i+2])-lo;d[i]=lo+c*.06;d[i+1]=lo+c*.3;d[i+2]=lo+c*.95}return d};
  /* The finished picture in the file's own order, alpha first, compressed. */
  const pack=(px,w,h)=>{const d=big(px,w,h);for(let i=0;i<d.length;i+=4){const a=d[i+3];d[i+3]=d[i+2];d[i+2]=d[i+1];d[i+1]=d[i];d[i]=a}return pump(d,CompressionStream)};
- return async l=>{const px=await read(l),out=[];for(let i=0;i<l.length;i++)out.push(px[i]?await pack(px[i],l[i].w,l[i].h):null);return out}};
+ return async l=>{const px=await read(l),out=[];for(let i=0;i<l.length;i++)out.push(px[i]?await pack(l[i].blue?sapphire(px[i]):px[i],l[i].w,l[i].h):null);return out}};
  /* Two or three workers keep the page smooth and shorten the wait. One that runs out of work repeats what another has not finished, so a stuck one costs nothing.
     Anything still missing after four seconds is done here, a little at a time, for three seconds at most; what is left keeps its original picture. */
  async function draw(l){
-  const jobs=[],ws=[],bare=({c,f,w,h,x,a})=>({c,f,w,h,x:x.slice(),a});for(let i=0;i<l.length;i+=12)jobs.push({l:l.slice(i,i+12),n:0});
+  const jobs=[],ws=[],bare=({c,f,w,h,x,a,blue})=>({c,f,w,h,x:x.slice(),a,blue});for(let i=0;i<l.length;i+=12)jobs.push({l:l.slice(i,i+12),n:0});
   const url=URL.createObjectURL(new Blob([`const work=(${core})(${MAX});let last=Promise.resolve();onmessage=({data:[n,l]})=>{last=last.then(async()=>{try{const r=await work(l);postMessage([n,r],r.filter(x=>x).map(x=>x.buffer))}catch(x){postMessage(null)}})}`],{type:'text/javascript'}));
   let timer;try{await new Promise(done=>{
    timer=setTimeout(done,4000);let up=Math.min(3,Math.max(2,(navigator.hardwareConcurrency||2)-1));const fail=w=>{if(!w.off){w.off=true;if(!--up)done()}};
@@ -112,6 +114,15 @@ const Upscale=(()=>{
   const rest=jobs.filter(j=>!j.ok).flatMap(j=>j.l);if(!rest.length)return;const work=core(MAX),stop=performance.now()+3000;
   for(let i=0;i<rest.length&&performance.now()<stop;i+=2){const j=rest.slice(i,i+2);(await work(j)).forEach((r,k)=>j[k].out=r);await new Promise(r=>setTimeout(r))}
  }
+ /* The pictures that only the upgraded miner uses: whatever its second level, from frame 6 on, is drawn with. */
+ function upgradedMiner(b){
+  const kids=new Map(),fills=new Map();let miner=0;
+  for(const t of tags(b)){const{c,p,e}=t,id=u16(b,p);
+   if(c===56&&String.fromCharCode(...b.subarray(p+4,p+18))==='buildingMiner\0')miner=u16(b,p+2);
+   else if([2,22,32,83].includes(c)){const l=[];uses(b,t,i=>l.push(i));fills.set(id,l)}
+   else if(c===39){let fr=1;const l=[];for(const s of tags(b,p+4,e)){if(s.c===1)fr++;else if(s.c===26&&b[s.p]&2)l.push([fr,u16(b,s.p+3)])}kids.set(id,l)}}
+  const blue=new Set(),plain=new Set(),add=(id,set)=>{for(const i of fills.get(id)||[])set.add(i);for(const[,k]of kids.get(id)||[])add(k,set)};
+  for(const[fr,id]of kids.get(miner)||[])add(id,fr>=6?blue:plain);for(const i of plain)blue.delete(i);return blue}
  function list(b){
   const all=new Map(),no=new Set(),use=new Map();
   const placed=t=>{const{c,p}=t;if(c===4)no.add(u16(b,p));else if(c===26&&b[p]&2)no.add(u16(b,p+3));else if(c===70&&b[p]&2&&!(b[p+1]&8))no.add(u16(b,p+4))};
@@ -126,7 +137,7 @@ const Upscale=(()=>{
   return{l:[...all].filter(([id,o])=>use.has(id)&&!no.has(id)&&o.w<=MAX&&o.h<=MAX&&o.w>1&&o.h>1).map(([id,o])=>({...o,id,x:b.subarray(o.p,o.e),a:o.c===35?6+u32(b,o.p+2):o.e-o.p})),use}}
  async function run(b){try{
   if(b[0]!==70||typeof CompressionStream==='undefined'||typeof DecompressionStream==='undefined'||typeof createImageBitmap==='undefined')return b;
-  const{l,use}=list(b);await draw(l);const done=l.filter(o=>o.out);if(!done.length)return b;
+  const{l,use}=list(b);try{const blue=upgradedMiner(b);for(const o of l)o.blue=blue.has(o.id)}catch(e){}await draw(l);const done=l.filter(o=>o.out);if(!done.length)return b;
   const src=b.slice(),parts=[];let at=0,n=0;const add=x=>{parts.push(x);n+=x.length};
   for(const o of done.sort((x,y)=>x.s-y.s)){
    for(const[t,k]of use.get(o.id))put(src,t,k,Math.round(sget(src,t,k)/4));
