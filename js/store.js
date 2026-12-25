@@ -1,8 +1,11 @@
 'use strict';
 /* ---- storage ---- */
 let dbp;
-const db=()=>dbp||(dbp=new Promise((ok,no)=>{const r=indexedDB.open('pocket-flash',1);r.onupgradeneeded=()=>{r.result.createObjectStore('files');r.result.createObjectStore('saves')};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}));
-const tx=async(s,mode,f)=>{const d=await db();return new Promise((ok,no)=>{const t=d.transaction(s,mode),q=f(t.objectStore(s));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)})};
+const db=()=>dbp||(dbp=new Promise((ok,no)=>{const r=indexedDB.open('pocket-flash',1);r.onupgradeneeded=()=>{r.result.createObjectStore('files');r.result.createObjectStore('saves')};r.onsuccess=()=>{r.result.onclose=()=>{dbp=null};ok(r.result)};r.onerror=()=>{dbp=null;no(r.error)}}));
+const tx=async(s,mode,f)=>{let d=await db();
+ /* iOS can drop the connection while the app is in the background: open it again. */
+ try{d.transaction(s)}catch(e){dbp=null;d=await db()}
+ return new Promise((ok,no)=>{const t=d.transaction(s,mode),q=f(t.objectStore(s));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)})};
 const getFile=k=>tx('files','readonly',s=>s.get(k)),putFile=(k,v)=>tx('files','readwrite',s=>s.put(v,k));
 const getSave=k=>tx('saves','readonly',s=>s.get(k)),putSave=(k,v)=>tx('saves','readwrite',s=>s.put(v,k));
 /* ---- zip and SWF reading ---- */

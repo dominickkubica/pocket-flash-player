@@ -7,7 +7,7 @@ async function answer(req){
  if(req.method==='POST'){body=await req.text();for(const[k,v]of new URLSearchParams(body))p.append(k,v)}
  log.push(req.method+' '+url.host+url.pathname+url.search+(body?' :: '+body.slice(0,400):''));
  if(url.host===CDN){
-  if(path.endsWith('.swf')){let d=await getFile(path);if(d){const g=GAMES[current];if(path===g.root)d=wide?PhoneLayout.stage(d,wide.W,g.stage):setStageHeight(d,g.stage);else if(wide&&path.endsWith(`/${g.file}.v${g.ver}.swf`))d=PhoneLayout.game(d,wide);return reply(req.url,d,'application/x-shockwave-flash')}log.push('  missing '+path)}
+  if(path.endsWith('.swf')){let d=await getFile(path);if(d){const g=GAMES[current];if(path===g.root)d=wide?PhoneLayout.stage(d,wide.W,g.stage):setStageHeight(d,g.stage);else if(wide&&path.endsWith(`/${g.file}.v${g.ver}.swf`))d=PhoneLayout.game(d,wide);else if(wide&&path.includes('/stingers/'))d=PhoneLayout.intro(await inflateSwf(d),wide.W);return reply(req.url,d,'application/x-shockwave-flash')}log.push('  missing '+path)}
   return reply(req.url,'','text/plain',404);
  }
  const g=GAMES[current];

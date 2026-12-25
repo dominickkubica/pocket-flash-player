@@ -49,6 +49,8 @@ const PhoneLayout=(()=>{
  const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[200,275,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
  /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
  const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st+137&&y>360)};
+ /* The publisher's logo film covers only the original 700 columns: enlarge it to fill the screen. */
+ function intro(b,W){const s=head(b),k=W/700,grow=move(o=>o.name==='stinger'?{sx:k,sy:k,y:-250*(k-1)}:null);return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>isPlace(c)?grow(c,b,q,n):undefined)]))}
  /* Zoom to 300% instead of 100%, zoom faster, and let a drag move the map exactly with the finger. Same-length changes to the game's own code. */
  const MAXZOOM=300;
  function camera(b){
@@ -130,5 +132,5 @@ const PhoneLayout=(()=>{
    if(/^(mainMenu|paused|cover)$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?panel(c2,b2,q2,n2):undefined);
   })]));
  }
- return{stage,game,hit,action,covered};
+ return{intro,stage,game,hit,action,covered};
 })();

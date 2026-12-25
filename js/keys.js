@@ -12,7 +12,11 @@ const RIGHT=[act('Upgrade','u','KeyU'),act('Sell','r','KeyR'),act('THEL','t','Ke
 /* Freeze the game while its menu is open. */
 let freeze=0;
 function openMenu(){dbg('menu');const wait=aim?120:0;letGo();saveNow();$('sheet').hidden=false;clearTimeout(freeze);freeze=setTimeout(()=>{try{player?.ruffle().suspend()}catch(e){}},wait)}
-function closeMenu(){clearTimeout(freeze);$('sheet').hidden=true;try{player?.ruffle().resume()}catch(e){}}
+function closeMenu(){clearTimeout(freeze);$('sheet').hidden=true;wakeSound();try{player?.ruffle().resume()}catch(e){}}
+/* Ruffle starts the game again by itself when the page comes back, so hold it while the menu is open. */
+const holdPause=()=>{if(player&&!$('sheet').hidden)try{player.ruffle().suspend()}catch(e){}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const t of[0,100,400])setTimeout(holdPause,t)});
+addEventListener('pageshow',()=>setTimeout(holdPause,100));
 function setMulti(v){if(v===multi)return;multi=v;key(v?'keydown':'keyup','Shift','ShiftLeft');for(const b of[LEFT[7].el,$('tMulti')])b.setAttribute('aria-pressed',v);if(!v)cancelBuild()}
 function setAim(el){aim=el;for(const d of LEFT)if(d.build)d.el.setAttribute('aria-pressed',d.el===el);$('tools').hidden=!el||shape==='original'}
 /* In the phone layout the game reports when building starts and stops, so a refused spot keeps the structure in hand. */

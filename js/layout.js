@@ -2,8 +2,10 @@
 /* Always landscape: if the phone is upright (or rotation is locked) the whole screen is turned.
    Fill stretches the game to every edge. Original keeps its 7:5 shape, with buttons at the sides. */
 const probe=document.createElement('div');probe.style.cssText='position:fixed;visibility:hidden;padding:var(--t) var(--r) var(--b) var(--l)';document.body.append(probe);
+/* Opened from the Home Screen, iOS can report the height without the status bar, although the page starts underneath it. */
+function fullHeight(top){const h=innerHeight,gap=screen.height-h;return navigator.standalone&&h>innerWidth&&gap>0&&gap<=top+2?screen.height:h}
 function screenBox(){
- const c=getComputedStyle(probe),i=['Top','Right','Bottom','Left'].map(k=>parseFloat(c['padding'+k])),vw=innerWidth,vh=innerHeight,t=vh>vw;
+ const c=getComputedStyle(probe),i=['Top','Right','Bottom','Left'].map(k=>parseFloat(c['padding'+k])),vw=innerWidth,vh=fullHeight(i[0]),t=vh>vw;
  return{vw,t,W:t?vh:vw,H:t?vw:vh,l:t?i[0]:i[3],r:t?i[2]:i[1],b:t?0:i[2]};
 }
 /* The game is 500 rows tall; give it as many columns as this screen has room for. */
@@ -32,7 +34,9 @@ function layout(){
  Object.assign($('mount').style,{width:w+'px',height:h*g.stage/rows+'px'});
  $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;
  /* The menu button sits in the top left corner under the game's top bar, with Cancel and Multi beside it. */
- const bar=(wide?25*(wide.W-wide.L-wide.R)/700/500:.05)*H+4;$('dot').style.top=bar+'px';Object.assign($('tools').style,{top:bar+2+'px',left:Math.max(l,46)+6+'px'});
+ const bar=(wide?25*(wide.W-wide.L-wide.R)/700/500:.05)*H+4;
+ /* Upright, the left end is under the clock and signal icons, where iOS takes the taps, so start below them. */
+ const at=turned&&l>20?l+2:4;$('dot').style.top=bar+'px';$('dot').style.left=at+'px';Object.assign($('tools').style,{top:bar+2+'px',left:Math.max(l,at+46)+6+'px'});
  if(fill)return;
  const m=bx-G,v=Math.max(G,b>0?14:G),pad=(el,x,w)=>Object.assign(el.style,{left:x+'px',top:v+'px',width:w+'px',height:H-v-Math.max(v,b)+'px',gridTemplateColumns:`repeat(${w>=78?2:1},minmax(0,1fr))`});
  pad($('left'),Math.max(l,G),m-Math.max(l,G));pad($('right'),bx+bw+G,m-Math.max(r,G));
