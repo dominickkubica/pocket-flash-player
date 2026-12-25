@@ -17,11 +17,13 @@ const stayAwake=async()=>{try{if(player&&!document.hidden)wake=await navigator.w
 /* Counts launches, so one that was quit while still loading does not start late. */
 let run=0;
 /* Ruffle says nothing when a save does not fit. */
+/* False while the game's Setup window, which has sliders to drag, is open. */
+let setupAway=true;
 const roomToSave=()=>{try{localStorage.setItem('pfp-probe','x'.repeat(20000));localStorage.removeItem('pfp-probe');return true}catch(e){return false}};
 /* Ruffle cannot retry its own failed download, so the next start needs a fresh page. */
 let stale=false;
 async function launch(id){
- if(player)return;if(stale){try{sessionStorage.setItem('pfp-again',id)}catch(e){}return location.reload()}dbg('launch',id,shape,gfx);const mine=++run;current=id;claim();try{localStorage.setItem('pfp-last',id)}catch(e){}log.length=0;mag=1;tall=false;$('mTall').textContent='Show Lower Panel';RIGHT.find(d=>d.label==='Magnify').el.setAttribute('aria-pressed',false);
+ if(player)return;if(stale){try{sessionStorage.setItem('pfp-again',id)}catch(e){}return location.reload()}dbg('launch',id,shape,gfx);const mine=++run;current=id;claim();try{localStorage.setItem('pfp-last',id)}catch(e){}log.length=0;setupAway=true;mag=1;tall=false;$('mTall').textContent='Show Lower Panel';RIGHT.find(d=>d.label==='Magnify').el.setAttribute('aria-pressed',false);
  const p=$('play');p.hidden=false;$('home').hidden=true;try{(p.requestFullscreen||p.webkitRequestFullscreen)?.call(p)?.catch?.(()=>{})}catch(e){}
  $('sheet').hidden=true;$('loading').hidden=false;$('mTall').hidden=!GAMES[id].tall||shape==='phone';
  wide=shape==='phone'?measure():null;panel=0;building=false;menuAt=shopAt=-1e9;
@@ -31,7 +33,7 @@ async function launch(id){
   await p2.ruffle().load({url:`http://${CDN}/${GAMES[id].root}`,allowScriptAccess:false,quality:GFX[gfx].quality,...(GFX[gfx].renderer&&{preferredRenderer:GFX[gfx].renderer}),...window.__cfg});
   /* Quit while it was still loading: shut the late starter down. */
   if(mine!==run){document.body.append(p2);p2.remove();return}
-  player.ruffle().traceObserver=t=>{const m=/^pfp-panel:(\d+)$/.exec(t);if(t==='pfp-menu:true')menuAt=performance.now();else if(m){if(panel>3&&+m[1]===2)shopAt=performance.now();panel=+m[1];dbg('panel',panel)}else if(/^pfp-idle:/.test(t))buildState(t!=='pfp-idle:true')};
+  player.ruffle().traceObserver=t=>{const m=/^pfp-panel:(\d+)$/.exec(t);if(t==='pfp-menu:true')menuAt=performance.now();else if(m){if(panel>3&&+m[1]===2)shopAt=performance.now();panel=+m[1];dbg('panel',panel)}else if(/^pfp-clear:/.test(t))setupAway=t==='pfp-clear:true';else if(/^pfp-idle:/.test(t))buildState(t!=='pfp-idle:true')};
   $('loading').hidden=true;say(roomToSave()?'':'This iPhone is out of space, so progress may not be saved.');watch();holdPause();
  }catch(e){if(mine!==run)return;dbg('START FAILED',e.message||e);quit();if(/load|fetch|network|wasm/i.test(e.message||e)){stale=true;say('The Flash player did not finish downloading. Check your connection, then tap the game again.')}else say('Could not start: '+(e.message||e))}
 }

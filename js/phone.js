@@ -31,9 +31,22 @@ const PhoneLayout=(()=>{
  const str=t=>[0x96,t.length+2,0,0,...[...t].map(c=>c.charCodeAt(0)),0],get=n=>[...str(n),0x1c],BUILDING=[...get('_root'),...str('_building'),0x4e,0x12];
  const script=(...a)=>tag(12,Uint8Array.from([...a.flat(),0])),show=Uint8Array.of(64,0);
  const clip=(id,frames)=>tag(39,cat([Uint8Array.of(id&255,id>>8,frames.length&255,0),...frames.flatMap(x=>[...x,show]),Uint8Array.of(0,0)]));
- /* Reports to the page whenever the game starts or stops building. */
- const watcher=id=>{const tell=[...str('o'),...get('b'),0x1d,...str('pfp-idle:'),...get('b'),0x47,0x26],head=[...str('b'),...BUILDING,0x1d,...get('b'),...get('o'),0x66];
-  return clip(id,[[script(head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],[]])};
+ /* Reports to the page whenever a yes-or-no value in the game changes: whether it is idle (not building), and whether the Setup window is away. */
+ const NOSETUP=[...get('_root'),...str('mcOptions'),0x4e,...str('_parent'),0x4e,0x12];
+ const watcher=(id,word,test)=>{const tell=[...str('o'),...get('b'),0x1d,...str(word+':'),...get('b'),0x47,0x26],head=[...str('b'),...test,0x1d,...get('b'),...get('o'),0x66];
+  return clip(id,[[script(head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],word==='pfp-idle'?[script(quiet())]:[]])};
+ /* Restart removes the ships but leaves their looping sounds and the battle music playing. Once the game has loaded, wrap its
+    clearEverything() so that it first does what the end of a mission does: stop every sound a ship or structure holds. */
+ const quiet=()=>{
+  const len=a=>[a.length&255,a.length>>8],ZERO=[0x96,5,0,7,0,0,0,0],of=(...k)=>k.slice(1).reduce((c,n)=>[...c,...str(n),0x4e],get(k[0]));
+  const hush=list=>{
+   const body=[...str('k'),0x4d,0x3c,...ZERO,...of('_root',list),...get('k'),0x4e,...str('_SFX'),0x4e,...str('stop'),0x52,0x17];
+   const test=[0x4c,0x96,1,0,2,0x49],back=-(test.length+5+body.length+5)&65535;
+   return[...of('_root',list),0x55,...test,0x9d,2,0,...len([...body,0,0,0,0,0]),...body,0x99,2,0,back&255,back>>8,0x17]};
+  const mute=k=>[...get('_root'),...str(k),...ZERO,0x4f];
+  const body=[...hush('_movingQue'),...hush('_nodeQue'),...mute('_soundMusicTension1Volume'),...mute('_soundMusicTension2Volume'),...ZERO,...get('_root'),...str('pfpClear'),0x52,0x17];
+  const wrap=[...get('_root'),...str('pfpClear'),...of('_root','clearEverything'),0x4f,...get('_root'),...str('clearEverything'),0x9b,5,0,0,0,0,...len(body),...body,0x4f];
+  return[...of('_root','pfpClear'),...of('_root','clearEverything'),0x12,0x11,0x9d,2,0,...len(wrap),...wrap]};
  /* An invisible disc that makes a small structure easier to tap. Only the one nearest the pointer is switched on, so in a tight group
     a neighbour never takes the tap, and none is on while building, so it never blocks a spot.
     d = distance squared; if (_root.pfpN == this || _root.pfpN is gone || d < _root.pfpD) this one becomes the nearest. */
@@ -44,7 +57,7 @@ const PhoneLayout=(()=>{
   return clip(id,[[put(1,disc),think],[think]])};
  /* Tells the page that the game's menu is on screen. */
  const menuSign=id=>clip(id,[[script(str('pfp-menu:'),of('_parent','_visible'),[0x47,0x26])],[],[],[]]);
- const put=(depth,id)=>tag(26,Uint8Array.from([6,depth&255,depth>>8,id&255,id>>8,...matrix({sx:1,sy:1,x:0,y:0})]));
+ const put=(depth,id,m={sx:1,sy:1,x:0,y:0})=>tag(26,Uint8Array.from([6,depth&255,depth>>8,id&255,id>>8,...matrix(m)]));
  function stage(b,w,h){const o=bits();o.w(17,5);o.w(0,17);o.w(w*20,17);o.w(0,17);o.w(h*20,17);const s=head(b);return setLen(cat([b.subarray(0,8),Uint8Array.from(o.out()),b.subarray(s-4,s),walk(b,s,b.length,c=>c===9?tag(9,Uint8Array.of(0,0,0)):undefined)]))}
  /* Structure buttons: two columns against the right edge, E columns clear of it. The buttons are 55 x 72 in the original. */
  const grid=(W,L,R,E)=>{const T=(W-L-R)/700,top=25*T+4,step=(500-top)/4,S=(step-3)/70,cell=55*S+2;return{T,top,step,S,cell,x:W-E-2*cell}};
@@ -73,14 +86,20 @@ const PhoneLayout=(()=>{
   let p=wheel;for(let n=0;n<2;n++){p=find([0x96,7,0,4,_,7,100,0,0,0,0x67,0x12,0x9d,_,_,_,_,0x96,5,0,7,100,0,0,0,0x87],p+1);if(p<0||p>wheel+2000)return;for(const k of[6,21]){b[p+k]=MAXZOOM&255;b[p+k+1]=MAXZOOM>>8}}
   const tail=[0x96,5,0,7,2,0,0,0,0x4e,0x0b,0x96,5,0,7,80,0,0,0,0x0d];p=0;
   while((p=find(tail,p+1))>0)for(let q=p-12;q<p;q++)if(b[q]===7&&b[q+1]===200&&!b[q+2]){b[q+1]=100;b[p+9]=0x0d;b[p+14]=1}
+  /* The clip that takes drags is stretched to the screen's width, so have it read the pointer from _root, which is not. */
+  const names=find([...'basePoint\0\0baseMap\0'].map(c=>c.charCodeAt(0)));if(names<5||b[names-5]!==0x88)return;
+  const end=names-2+u16(b,names-4),root=new TextDecoder('latin1').decode(b.subarray(names,end)).split('\0').indexOf('_root');if(root<0||root>255)return;
+  for(const k of[20,21])for(p=names-6000;(p=find([0x96,7,0,8,1,7,k,0,0,0,0x22],p+1))>0&&p<names;)b[p+4]=root; /* the code comes before its table of names */
  }
+ /* A drag on the map is sent to an invisible area far off the left of the stage, so it also works when it starts on a structure. */
+ const PAD=-20000;
  /* L and R are the widths to keep clear of the notch and corners. */
  function game(b,{W,L,R,E}){
   b=b.slice();camera(b);
-  const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={},parts={},at={},kind={};
+  let clicks=null;const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={},parts={},at={},kind={};
   each(b,s,b.length,(c,q,n)=>{
    if(c!==0)kind[u16(b,q)]??=c;
-   if(isPlace(c)){const o=place(b,q,c);if(o.name)ids[o.name]??=o.id}
+   if(isPlace(c)){const o=place(b,q,c);if(o.name)ids[o.name]??=o.id;if(o.name==='mcClicks')clicks=o}
    else if(c===56){let p=q+2;for(let i=u16(b,q);i--;){const id=u16(b,p);let e=p+=2,t='';while(b[e])t+=String.fromCharCode(b[e++]);ex[id]=t;p=e+1}}
    else if(c===2||c===22||c===32||c===83){const r=rd(b,q+2),k=r.r(5),v=[r.r(k,1),r.r(k,1),r.r(k,1),r.r(k,1)].map(x=>x/20);box[u16(b,q)]=v;if(Math.abs(v[0])<1&&Math.abs(v[1]-700)<1&&Math.abs(v[2])<1&&Math.abs(v[3]-500)<1)full.add(u16(b,q))}
    else if(c===39){const l=[];let fr=1;each(b,q+4,n,(c2,q2)=>{if(c2===1)fr++;if(isPlace(c2)){const o=place(b,q2,c2);l.push(o.id);(parts[u16(b,q)]??=[]).push({...o,fr})}});if(l.length===1&&full.has(l[0]))full.add(u16(b,q))}
@@ -122,15 +141,17 @@ const PhoneLayout=(()=>{
   const noteAt=f=>f in NOTE?[g.x-404,Math.min(440,top+(NOTE[f]>>1)*g.step+12)]:[g.x-450,f>18?150:225];
   /* Their arrows pointed at the old buttons. */
   const note=move(o=>!o.id||(box[o.id]&&box[o.id][1]-box[o.id][0]<30)?{x:-3000}:null),infoId=(parts[ids.mcUI]||[]).find(o=>o.name==='mcInfo')?.id;
-  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006,MENU=60007,menuId=+Object.keys(parts).find(k=>parts[k].some(o=>o.name==='mcPages'));
+  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006,MENU=60007,SETUP=60008,FAR=60009,menuId=+Object.keys(parts).find(k=>parts[k].some(o=>o.name==='mcPages'));
   let placed=false,discs=false;
   return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
    if(isPlace(c))return root(c,b,q,n);
-   if(c===1&&!placed){placed=true;return cat([watcher(WATCH),put(950,WATCH),show])}
+   if(c===1&&!placed){placed=true;return cat([watcher(WATCH,'pfp-idle',BUILDING),put(950,WATCH),watcher(SETUP,'pfp-clear',NOSETUP),put(951,SETUP),show])}
    if(c===11&&dark.has(u16(b,q)))return light(q,n);
    if((c===2||c===22||c===32)&&swap[u16(b,q)])return card(u16(b,q),...swap[u16(b,q)]);
    if(c!==39)return;const id=u16(b,q);
    if(/^building[A-Z]/.test(ex[id]||'')){const first=discs?[]:[card(DISC,[-20,-20,20,20],19,[0,0,0,0],[0,0,0,0]),halo(HALO,DISC)];discs=true;return cat([...first,sprite(q,n,(c2,b2,q2,n2,f)=>c2===1&&f===2?cat([put(900,HALO),show]):undefined)])}
+   if(clicks&&id===clicks.id){const m=clicks.m,sx=m.sx*wide,at={sx:100/sx,sy:100/m.sy,x:(PAD-m.x)/sx,y:(250-m.y)/m.sy};let first=true;
+    return cat([card(FAR,[-50,-50,50,50],1,[0,0,0,0],[0,0,0,0]),sprite(q,n,c2=>{if(c2===1&&first){first=false;return cat([put(2,FAR,at),show])}})])}
    if(id===infoId)return sprite(q,n,(c2,b2,q2,n2,f)=>{if(isPlace(c2))return note(c2,b2,q2,n2);if(c2===1&&f>2){const[x,y]=noteAt(f-1);return cat([script(set('_x',x),set('_y',y)),show])}});
    if(id===ids.mcUI)return cat([card(BAR,[L-2,362,IN+2,494],10,PANEL,EDGE),card(INFO,[IN+10,362,IN+314,494],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
     if(c2===1&&f===2)return cat([tell(f),Uint8Array.of(64,0)]);
@@ -147,5 +168,5 @@ const PhoneLayout=(()=>{
    if(/^(mainMenu|paused|cover)$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?panel(c2,b2,q2,n2):undefined);
   })]));
  }
- return{intro,stage,game,hit,action,covered};
+ return{intro,stage,game,hit,action,covered,PAD};
 })();
