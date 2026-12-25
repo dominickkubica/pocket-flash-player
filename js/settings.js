@@ -1,7 +1,8 @@
 'use strict';
 /* ---- settings ---- */
 /* Fewer pixels is the biggest speed win on a 3x screen, so cap what Ruffle sees. */
-const GFX={fast:{dpr:1.25,quality:'low'},balanced:{dpr:2,quality:'medium'},sharp:{dpr:3,quality:'high'}};
+/* The plain webgl renderer needs about a tenth less processor time but leaves out glow effects, so only Fastest uses it. */
+const GFX={fast:{dpr:1.25,quality:'low',renderer:'webgl'},balanced:{dpr:2,quality:'medium'},sharp:{dpr:3,quality:'high'}};
 let gfx='balanced';try{gfx=GFX[localStorage.getItem('pfp-gfx')]?localStorage.getItem('pfp-gfx'):gfx}catch(e){}
 const realDpr=window.devicePixelRatio||1;
 try{Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:()=>Math.min(realDpr,GFX[gfx].dpr)})}catch(e){}

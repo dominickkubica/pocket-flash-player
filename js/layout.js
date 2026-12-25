@@ -14,8 +14,10 @@ function measure(){
  return{W,L:side,R:side,E:cutRight?s.r*u:0};
 }
 /* A touch point in the game's 500-row space, against the structure buttons. */
-const shopHit=(x,y)=>wide?PhoneLayout.hit(x/view.offsetWidth*wide.W,y/view.offsetHeight*500,wide):null;
-const onDetails=o=>{if(!wide)return false;const x=o.x/view.offsetWidth*wide.W-wide.L,y=o.y/view.offsetHeight*500;return y>392&&x>317&&x<712};
+const toStage=(x,y)=>[x/view.offsetWidth*wide.W,y/view.offsetHeight*500,wide];
+const shopHit=(x,y)=>wide&&panel<3?PhoneLayout.hit(...toStage(x,y)):null;
+const actionHit=(x,y)=>wide&&panel>3?PhoneLayout.action(...toStage(x,y)):null;
+const covered=(x,y)=>!!wide&&PhoneLayout.covered(...toStage(x,y));
 const fromStage=h=>({x:h.x/wide.W*view.offsetWidth,y:h.y/500*view.offsetHeight});
 function layout(){
  if($('play').hidden)return;
@@ -28,7 +30,7 @@ function layout(){
  px=Math.min(0,Math.max(bw-w,px));py=Math.min(0,Math.max(bh-h,py));
  Object.assign($('clip').style,{left:px+'px',top:py+'px',width:w+'px',height:h+'px'});
  Object.assign($('mount').style,{width:w+'px',height:h*g.stage/rows+'px'});
- $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;
+ $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;$('tools').style.left=Math.max(l,8)+8+'px';
  if(fill)return;
  const m=bx-G,v=Math.max(G,b>0?14:G),pad=(el,x,w)=>Object.assign(el.style,{left:x+'px',top:v+'px',width:w+'px',height:H-v-Math.max(v,b)+'px',gridTemplateColumns:`repeat(${w>=78?2:1},minmax(0,1fr))`});
  pad($('left'),Math.max(l,G),m-Math.max(l,G));pad($('right'),bx+bw+G,m-Math.max(r,G));

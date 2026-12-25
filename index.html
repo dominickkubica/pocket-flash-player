@@ -44,7 +44,9 @@
  <div id="left" class="pad" aria-label="Build"></div>
  <div id="right" class="pad" aria-label="Actions"></div>
  <button id="dot" aria-label="Menu"><i></i></button>
+ <div id="tools" hidden><button id="tCancel">Cancel</button><button id="tMulti" aria-pressed="false">Multi</button></div>
  <div id="sheet" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mT"><i class="grab"></i><h2 id="mT">Paused</h2><button id="mBack" class="btn go">Resume</button><button id="mTall" class="btn">Show Lower Panel</button><button id="mExit" class="btn danger">Save and Quit</button></div></div>
+ <div id="oops" hidden><div role="alertdialog" aria-labelledby="oT"><h2 id="oT">The Game Stopped</h2><p>Your saved progress is safe, but the mission you were playing starts over.</p><button id="oAgain" class="btn go">Restart Game</button><button id="oExit" class="btn">Back to Games</button></div></div>
 </section>
 <script src="js/config.js"></script>
 <script src="js/store.js"></script>

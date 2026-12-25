@@ -33,6 +33,12 @@ const PhoneLayout=(()=>{
  const slot=(x,y,g)=>{const c=Math.floor((x-g.x)/g.cell),r=Math.floor((y-g.top)/g.step),n=r*2+c;return c>=0&&c<2&&r>=0&&n<7?{c,r,info:(y-g.top)/g.step-r>.66}:null};
  /* What a tap at x,y hits: null, or whether it is the Info strip, plus the point to press. Info is easier to hit than it looks. */
  const hit=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),s=slot(x,y,g);return s&&{info:s.info,x:g.x+(s.c+.5)*g.cell,y:g.top+s.r*g.step+(s.info?61:25)*g.S}};
+ /* Actions for the selected structure take the place of the structure buttons, large and well apart. They are 90 x 20 in the original. */
+ const ACT={mcMiners:200,mcPulser:200,mcMissiles:200,mcPlasma:275,mcUpgrade:275,mcRecycle:400},AS=1.9;
+ const actX=(W,E)=>W-E-10-90*AS;
+ const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[200,275,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
+ /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
+ const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st&&y>370)||(x<st+135&&y>424)};
  /* L and R are the widths to keep clear of the notch and corners. */
  function game(b,{W,L,R,E}){
   const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={};
@@ -46,6 +52,7 @@ const PhoneLayout=(()=>{
   const order=['bRelay','bMiner','bEnergy','bStore','bRepair','bLaser','bRocket'];
   const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+L}})[o.name]||(full.has(o.id)?{sx:wide}:null));
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
+   if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
    if(o.name==='mcInfo')return{x:g.x-404};
    return/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name)?{x:o.m.x-572+ST}:{x:o.m.x-180+IN}});
   const topBar=move(o=>o.m.x===0&&!o.name?{x:-L/T,sx:W/T/700}:null);
@@ -57,12 +64,15 @@ const PhoneLayout=(()=>{
   /* The tutorial's arrows and highlight boxes mark the old positions, so leave them out. */
   const lesson=move(o=>full.has(o.id)?{y:3000}:box[o.id]&&box[o.id][0]>60&&box[o.id][1]-box[o.id][0]>50?{y:3000}:{x:o.m.x+L,y:o.m.y+top-25});
   const sprite=(q,n,f)=>tag(39,cat([b.subarray(q,q+4),walk(b,q+4,n,(c,q2,n2,fr)=>f(c,b,q2,n2,fr))]));
+  /* Tell the page which panel is showing, by way of Flash's trace output. */
+  const tell=f=>{const t=[...`pfp-panel:${f}\0`].map(c=>c.charCodeAt(0));return tag(12,Uint8Array.from([0x96,t.length+1,0,0,...t,0x26,0]))};
   const BAR=60001,INFO=60002,SHOP=60003,black=[0,0,0,205];
   return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
    if(isPlace(c))return root(c,b,q,n);if(c!==39)return;const id=u16(b,q);
-   if(id===ids.mcUI)return cat([rects(BAR,[[0,370,ST,500],[ST,424,IN,500]],black),rects(SHOP,[[g.x-4,top-4,W,500]],[0,0,0,150]),rects(INFO,[[IN,392,IN+395,500]],black),sprite(q,n,(c2,b2,q2,n2,f)=>{
-    if(c2===1&&f===2)return cat([put(2,SHOP),Uint8Array.of(64,0)]);
-    if(c2===1&&f===3)return cat([tag(28,Uint8Array.of(2,0)),put(4,INFO),Uint8Array.of(64,0)]);
+   if(id===ids.mcUI)return cat([rects(BAR,[[0,370,ST,500],[ST,424,IN,500]],black),rects(SHOP,[[g.x-4,top-4,W,500]],[0,0,0,150]),rects(INFO,[[IN,392,IN+305,500]],black),sprite(q,n,(c2,b2,q2,n2,f)=>{
+    if(c2===1&&f===2)return cat([tell(f),put(2,SHOP),Uint8Array.of(64,0)]);
+    if(c2===1&&f===3)return cat([tell(f),tag(28,Uint8Array.of(2,0)),put(4,INFO),Uint8Array.of(64,0)]);
+    if(c2===1&&f>3)return cat([tell(f),Uint8Array.of(64,0)]);
     if(!isPlace(c2))return;const o=place(b2,q2,c2);if(f===1&&!o.name&&o.depth===3)return put(3,BAR);return ui(c2,b2,q2,n2)})]);
    if(id===ids.mcUItop)return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?topBar(c2,b2,q2,n2):undefined);
    if(/^tutorial\d$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?lesson(c2,b2,q2,n2):undefined);
@@ -73,5 +83,5 @@ const PhoneLayout=(()=>{
    if(/^(mainMenu|paused|cover)$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?panel(c2,b2,q2,n2):undefined);
   })]));
  }
- return{stage,game,hit};
+ return{stage,game,hit,action,covered};
 })();

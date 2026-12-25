@@ -1,6 +1,6 @@
 'use strict';
 /* ---- start ---- */
-showGfx();showShape();home().then(()=>setTimeout(()=>loadRuffle().catch(()=>{}),300));
+showGfx();showShape();home().then(()=>{let g=null;try{g=sessionStorage.getItem('pfp-again');sessionStorage.removeItem('pfp-again')}catch(e){}if(GAMES[g])launch(g);else setTimeout(()=>loadRuffle().catch(()=>{}),300)});
 const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
 $('install').hidden=standalone||!/iPhone|iPad|iPod/.test(navigator.userAgent);
 if('serviceWorker'in navigator&&location.protocol==='https:'){

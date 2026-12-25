@@ -1,9 +1,9 @@
 'use strict';
 /* Ruffle writes saves to storage only when a player closes or the page unloads, and iOS often skips the unload.
-   Its pagehide handler just writes the saves, so call it regularly and whenever the app goes to the background. */
+   Its pagehide handler just writes the saves, so call it regularly and whenever the app goes to the background, which also pauses the game. */
 const saveNow=()=>{if(player)try{window.dispatchEvent(new Event('pagehide'))}catch(e){}};
 setInterval(saveNow,10000);
-document.addEventListener('visibilitychange',()=>{letGo();if(document.hidden)saveNow();stayAwake()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&player&&$('loading').hidden&&$('sheet').hidden)openMenu();else{letGo();if(document.hidden)saveNow()}stayAwake()});
 /* Progress lives in localStorage, which the Home Screen app does not share with Safari, so let it be carried over. */
 const isSave=k=>k.startsWith(CDN+'/');
 const packSaves=()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(isSave(k))o[k]=localStorage.getItem(k)}return o};
