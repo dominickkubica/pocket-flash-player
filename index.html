@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Flash Player">
+<meta name="theme-color" content="#14181d">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Pocket Flash Player</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="home">
+ <h1>Pocket Flash Player</h1>
+ <p>Plays your own copies of two 2009 Flash games. The games are not included. Files you add stay on this device.</p>
+ <div id="games"></div>
+ <label id="add" class="btn">Add game zips<input id="file" type="file" accept=".zip,application/zip" multiple></label>
+ <p id="status" role="status"></p>
+</main>
+<section id="play" hidden>
+ <div id="view"><div id="clip"><div id="mount"></div></div></div>
+ <nav id="bar">
+  <button id="bExit">Exit</button>
+  <button id="bFit">Fit</button>
+  <button id="bIn" aria-label="Zoom in">+</button>
+  <button id="bOut" aria-label="Zoom out">&minus;</button>
+  <button id="bPan" aria-pressed="false">Move</button>
+  <button id="bTall" aria-pressed="false">Tall</button>
+  <button id="bKeys" aria-pressed="false">Keys</button>
+ </nav>
+ <div id="keys" hidden></div>
+</section>
+<script src="app.js"></script>
+</body>
+</html>

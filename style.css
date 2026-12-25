@@ -1,0 +1,24 @@
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#14181d;color:#e9e6df;font:16px/1.45 system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+[hidden]{display:none!important}
+main{max-width:560px;margin:auto;padding:calc(28px + env(safe-area-inset-top)) 18px 40px}
+h1{font-size:28px;line-height:1.15;margin-bottom:8px}
+main p{color:#b9bdc0;margin-bottom:18px}
+.game{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid #333b44}
+.game div{flex:1}.game small{display:block;color:#9aa1a7}
+button,.btn{font:600 15px/1.2 system-ui,-apple-system,sans-serif;color:#e9e6df;background:#2b333c;border:0;border-radius:8px;min-height:44px;padding:10px 14px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;touch-action:manipulation}
+button:active,.btn:active,button[aria-pressed=true]{background:#d9772b;color:#14181d}
+button:disabled{opacity:.4}
+button:focus-visible,.btn:focus-within{outline:2px solid #f2b56b}
+.go{background:#d9772b;color:#14181d}
+#add{width:100%;margin:18px 0}#file{position:absolute;opacity:0;width:1px;height:1px}
+#play{position:fixed;inset:0;display:flex;background:#000;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#view{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden;touch-action:none}
+#clip{position:absolute;overflow:hidden}
+#mount,#mount>*{position:absolute;left:0;top:0;width:100%;display:block}
+#mount>*{height:100%}
+#bar{flex:none;display:flex;flex-direction:column;gap:5px;padding:5px;background:#14181d;overflow:auto}
+#bar button{min-width:58px;padding:4px 6px;font-size:13px;flex:1 0 34px;min-height:34px}
+#keys{position:absolute;left:calc(6px + env(safe-area-inset-left));bottom:calc(6px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:5px;max-width:60%;opacity:.88}
+#keys button{min-width:44px;padding:6px}
+@media (orientation:portrait){#play{flex-direction:column}#bar{flex-direction:row}#bar button{min-width:0;min-height:44px;flex:1}#keys{bottom:calc(62px + env(safe-area-inset-bottom));max-width:96%}}
