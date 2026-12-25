@@ -40,8 +40,12 @@ const PhoneLayout=(()=>{
  const clip=(id,frames)=>tag(39,cat([Uint8Array.of(id&255,id>>8,frames.length&255,0),...frames.flatMap(x=>[...x,show]),Uint8Array.of(0,0)]));
  /* Reports to the page whenever a yes-or-no value in the game changes: whether it is idle (not building), and whether the Setup window is away. */
  const NOSETUP=[...get('_root'),...str('mcOptions'),0x4e,...str('_parent'),0x4e,0x12];
- const watcher=(id,word,test)=>{const tell=[...str('o'),...get('b'),0x1d,...str(word+':'),...get('b'),0x47,0x26],head=[...str('b'),...test,0x1d,...get('b'),...get('o'),0x66];
-  return clip(id,[[script(head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],word==='pfp-idle'?[script(quiet())]:[]])};
+ /* _root.pfpZ is true once the pointer has been still for a few frames with nothing being built, or is off dragging the map: the halos then skip their sums.
+    n = (int(n) + 1) * (x is unchanged) * (y is unchanged) * (not building); pfpZ = n > 6 || x < -1000 */
+ const own=k=>[...get('this'),...str(k),0x4e],same=(k,o)=>[...own(k),...get(o),0x49,0x0c],keep=(k,o)=>[...str(o),...own(k),0x1d],int=n=>[0x96,5,0,7,n&255,n>>8&255,n>>16&255,n>>>24];
+ const still=[...str('n'),...get('n'),0x18,...int(1),0x0a,...same('_xmouse','px'),...same('_ymouse','py'),...BUILDING,0x0c,0x1d,...keep('_xmouse','px'),...keep('_ymouse','py'),...get('_root'),...str('pfpZ'),...get('n'),...int(6),0x67,...own('_xmouse'),...int(-1000),0x48,0x11,0x4f];
+ const watcher=(id,word,test)=>{const idle=word==='pfp-idle';const tell=[...str('o'),...get('b'),0x1d,...str(word+':'),...get('b'),0x47,0x26],head=[...str('b'),...test,0x1d,...get('b'),...get('o'),0x66];
+  return clip(id,[[script(idle?still:[],head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],idle?[script(still,quiet())]:[]])};
  /* Restart removes the ships but leaves their looping sounds and the battle music playing. Once the game has loaded, wrap its
     clearEverything() so that it first does what the end of a mission does: stop every sound a ship or structure holds. */
  const quiet=()=>{
@@ -60,7 +64,7 @@ const PhoneLayout=(()=>{
  const of=(o,k)=>[...get(o),...str(k),0x4e],sq=k=>[...of('this',k),0x4c,0x0c],near=[...of('_root','pfpN'),...get('this'),0x49];
  const halo=(id,disc)=>{
   const take=[...get('_root'),...str('pfpN'),...get('this'),0x4f,...get('_root'),...str('pfpD'),...get('d'),0x4f];
-  const think=script(str('d'),sq('_xmouse'),sq('_ymouse'),[0x47,0x1d],near,of('_root','pfpN'),str('_visible'),[0x4e,0x96,1,0,3,0x66,0x61],get('d'),of('_root','pfpD'),[0x48,0x61,0x12,0x9d,2,0,take.length&255,take.length>>8],take,get('this'),str('_visible'),near,BUILDING,[0x60,0x4f]);
+  const sums=[str('d'),sq('_xmouse'),sq('_ymouse'),[0x47,0x1d],near,of('_root','pfpN'),str('_visible'),[0x4e,0x96,1,0,3,0x66,0x61],get('d'),of('_root','pfpD'),[0x48,0x61,0x12,0x9d,2,0,take.length&255,take.length>>8],take,get('this'),str('_visible'),near,BUILDING,[0x60,0x4f]].flat(),think=script(of('_root','pfpZ'),[0x9d,2,0,sums.length&255,sums.length>>8],sums);
   return clip(id,[[put(1,disc),think],[think]])};
  /* Tells the page that the game's menu is on screen. */
  const menuSign=id=>clip(id,[[script(str('pfp-menu:'),of('_parent','_visible'),[0x47,0x26])],[],[],[]]);
