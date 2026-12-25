@@ -30,7 +30,7 @@ async function launch(id){
  try{
   const R=await loadRuffle();if(mine!==run)return;player=window.__player=R.createPlayer();$('mount').replaceChildren(player);{const st=document.createElement('style');st.textContent='#play-button,#unmute-overlay{display:none!important}';player.shadowRoot?.append(st)}layout();stayAwake();
   const p2=player;
-  await p2.ruffle().load({url:`http://${CDN}/${GAMES[id].root}`,allowScriptAccess:false,quality:GFX[gfx].quality,...(GFX[gfx].renderer&&{preferredRenderer:GFX[gfx].renderer}),...window.__cfg});
+  await p2.ruffle().load({url:`http://${CDN}/${GAMES[id].root}`,allowScriptAccess:false,smoothMotion:'mcMap,mcMaps',quality:GFX[gfx].quality,...(GFX[gfx].renderer&&{preferredRenderer:GFX[gfx].renderer}),...window.__cfg});
   /* Quit while it was still loading: shut the late starter down. */
   if(mine!==run){document.body.append(p2);p2.remove();return}
   player.ruffle().traceObserver=t=>{const m=/^pfp-panel:(\d+)$/.exec(t);if(t==='pfp-menu:true')menuAt=performance.now();else if(m){if(panel>3&&+m[1]===2)shopAt=performance.now();panel=+m[1];dbg('panel',panel)}else if(/^pfp-clear:/.test(t))setupAway=t==='pfp-clear:true';else if(/^pfp-idle:/.test(t))buildState(t!=='pfp-idle:true')};

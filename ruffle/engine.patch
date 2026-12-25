@@ -164,10 +164,14 @@ index 857fe50dd..06d2eebff 100644
  use ruffle_wstr::WStr;
  pub use runtime::Avm1;
 diff --git a/core/src/avm1/activation.rs b/core/src/avm1/activation.rs
-index 32a6cc849..29c7aac7f 100644
+index 32a6cc849..71a7d79db 100644
 --- a/core/src/avm1/activation.rs
 +++ b/core/src/avm1/activation.rs
-@@ -4,7 +4,7 @@ use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
+@@ -1,10 +1,11 @@
++use super::known_function::EnergyLoop;
+ use crate::avm1::callable_value::CallableValue;
+ use crate::avm1::error::Error;
+ use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
  use crate::avm1::property::Attribute;
  use crate::avm1::runtime::skip_actions;
  use crate::avm1::scope::{Scope, ScopeClass};
@@ -176,7 +180,7 @@ index 32a6cc849..29c7aac7f 100644
  use crate::backend::navigator::{NavigationMethod, Request};
  use crate::context::UpdateContext;
  use crate::display_object::{
-@@ -22,6 +22,7 @@ use ruffle_macros::istr;
+@@ -22,6 +23,7 @@ use ruffle_macros::istr;
  use std::cell::Cell;
  use std::cmp::min;
  use std::fmt;
@@ -184,7 +188,34 @@ index 32a6cc849..29c7aac7f 100644
  use swf::avm1::read::Reader;
  use swf::avm1::types::*;
  use url::form_urlencoded;
-@@ -474,6 +475,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+@@ -457,6 +459,26 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+         }
+     }
+ 
++    /// The same for a function with a known loop, which mostly goes by faster.
++    pub(super) fn run_actions_with_loop(
++        &mut self,
++        code: SwfSlice,
++        energy_loop: EnergyLoop<'gc>,
++    ) -> Result<ReturnType<'gc>, Error<'gc>> {
++        let mut read = Reader::new(&code.movie.data()[code.start..], self.swf_version());
++        let loop_start = &code.as_ref()[EnergyLoop::START..];
++
++        loop {
++            if std::ptr::eq(read.get_ref().as_ptr(), loop_start.as_ptr()) {
++                energy_loop.skip_rounds(self);
++            }
++            match self.do_action(&code, &mut read)? {
++                FrameControl::Return(return_type) => break Ok(return_type),
++                FrameControl::Continue => {}
++            }
++        }
++    }
++
+     /// Run a single action from a given action reader.
+     fn do_action<'b>(
+         &mut self,
+@@ -474,6 +496,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
          if reader.get_ref().as_ptr() as usize >= data.as_ref().as_ptr_range().end as usize {
              //Executing beyond the end of a function constitutes an implicit return.
              Ok(FrameControl::Return(ReturnType::Implicit))
@@ -193,7 +224,7 @@ index 32a6cc849..29c7aac7f 100644
          } else {
              let action = reader.read_action()?;
              avm_debug!(
-@@ -588,6 +591,175 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+@@ -588,6 +612,175 @@ impl<'a, 'gc> Activation<'a, 'gc> {
          }
      }
  
@@ -369,7 +400,7 @@ index 32a6cc849..29c7aac7f 100644
      fn stack_push(&mut self, mut value: Value<'gc>) {
          if let Value::Object(obj) = value {
              // Note that there currently exists a subtle issue with this logic:
-@@ -1811,19 +1983,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+@@ -1811,19 +2004,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                  SwfValue::Double(v) => v.into(),
                  SwfValue::Str(v) => AvmString::new(self.gc(), v.decode(self.encoding())).into(),
                  SwfValue::Register(v) => self.current_register(v),
@@ -390,7 +421,7 @@ index 32a6cc849..29c7aac7f 100644
              };
              self.stack_push(value); // Needs to handle MovieClipReferences, in case pushing a register
          }
-@@ -3088,3 +3248,19 @@ impl<'a, 'gc> Activation<'a, 'gc> {
+@@ -3088,3 +3269,19 @@ impl<'a, 'gc> Activation<'a, 'gc> {
          Ok(FrameControl::Continue)
      }
  }
@@ -411,7 +442,7 @@ index 32a6cc849..29c7aac7f 100644
 +    i == values.len()
 +}
 diff --git a/core/src/avm1/function.rs b/core/src/avm1/function.rs
-index 789323460..0b2fa724e 100644
+index 789323460..0afa0808c 100644
 --- a/core/src/avm1/function.rs
 +++ b/core/src/avm1/function.rs
 @@ -1,5 +1,6 @@
@@ -431,49 +462,260 @@ index 789323460..0b2fa724e 100644
  }
  
  impl<'gc> Avm1Function<'gc> {
-@@ -117,7 +121,13 @@ impl<'gc> Avm1Function<'gc> {
+@@ -117,7 +121,20 @@ impl<'gc> Avm1Function<'gc> {
              })
              .collect();
  
-+        let known = (swf_version >= 6
-+            && swf_function.flags.contains(FunctionFlags::PRELOAD_THIS))
-+        .then(|| KnownFunction::recognize(actions.as_ref(), &constant_pool))
-+        .flatten();
++        let registers: Vec<_> = swf_function
++            .params
++            .iter()
++            .map(|p| p.register_index.map(|register| register.get()))
++            .collect();
++        let has_this = swf_function.flags.contains(FunctionFlags::PRELOAD_THIS);
++        let known = (swf_version >= 6)
++            .then(|| {
++                KnownFunction::recognize(actions.as_ref(), &constant_pool, &registers, has_this)
++            })
++            .flatten();
 +
          Avm1Function {
 +            known,
              swf_version,
              data: actions,
              name,
-@@ -293,6 +303,13 @@ impl<'gc> Avm1Function<'gc> {
+@@ -293,6 +310,13 @@ impl<'gc> Avm1Function<'gc> {
              _ => None,
          };
  
 +        if let (Some(known), Some(this)) = (&self.known, this_obj)
 +            && activation.swf_version() == self.swf_version
-+            && let Some(result) = known.call(activation, this)
++            && let Some(result) = known.call(activation, this, args)
 +        {
-+            return Ok(result);
++            return result;
 +        }
 +
          let target = activation.target_clip_or_root();
          let is_closure = activation.swf_version() >= 6;
  
+@@ -399,7 +423,12 @@ impl<'gc> Avm1Function<'gc> {
+             }
+         }
+ 
+-        Ok(frame.run_actions(self.data.clone())?.value())
++        let result = if let Some(KnownFunction::EnergyLoop(energy_loop)) = self.known {
++            frame.run_actions_with_loop(self.data.clone(), energy_loop)
++        } else {
++            frame.run_actions(self.data.clone())
++        };
++        Ok(result?.value())
+     }
+ }
+ 
+@@ -470,6 +499,18 @@ pub struct FunctionObject<'gc> {
+ }
+ 
+ impl<'gc> FunctionObject<'gc> {
++    pub(super) fn is_native(&self) -> bool {
++        !matches!(self.function, Executable::Action(_))
++    }
++
++    /// What this function is known to do, if it would run with this version.
++    pub(super) fn known(&self, swf_version: u8) -> Option<KnownFunction<'gc>> {
++        match self.function {
++            Executable::Action(function) if function.swf_version == swf_version => function.known,
++            _ => None,
++        }
++    }
++
+     /// Builds a new function object.
+     ///
+     /// `fn_proto` refers to the implicit proto of the function object, and the
+diff --git a/core/src/avm1/globals/array.rs b/core/src/avm1/globals/array.rs
+index b5c82f005..092796930 100644
+--- a/core/src/avm1/globals/array.rs
++++ b/core/src/avm1/globals/array.rs
+@@ -611,6 +611,11 @@ fn sort_on<'gc>(
+     };
+ 
+     let (_, main_options) = fields[0];
++    if let [(field_name, options)] = fields[..]
++        && let Some(result) = sort_on_digits(activation, this, field_name, options)?
++    {
++        return Ok(result);
++    }
+     let compare_fn = sort_on_compare(&fields);
+     sort_internal(activation, this, compare_fn, main_options, true)
+ }
+@@ -682,6 +687,71 @@ fn sort_on_compare<'a, 'gc>(fields: &'a [(AvmString<'gc>, SortOptions)]) -> Comp
+     })
+ }
+ 
++/// The digits of a small whole number, as a number that compares like their text does.
++fn digits_key(value: f64) -> Option<u64> {
++    if !(0.0..100_000_000.0).contains(&value) || value.fract() != 0.0 {
++        return None;
++    }
++    let mut rest = value as u32;
++    let mut key = 0;
++    loop {
++        // The first digit ends up in the highest byte, and what is after the last one is zero.
++        key = (key >> 8) | (u64::from(b'0') + u64::from(rest % 10)) << 56;
++        rest /= 10;
++        if rest == 0 {
++            return Some(key);
++        }
++    }
++}
++
++/// `Array.sortOn` for a field that has a small whole number in every element, compared as text.
++/// This makes the same comparisons as `sort_internal`, but only reads each number once.
++/// Returns `None`, having done nothing, if this is any other case.
++fn sort_on_digits<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    this: Object<'gc>,
++    field_name: AvmString<'gc>,
++    options: SortOptions,
++) -> Result<Option<Value<'gc>>, Error<'gc>> {
++    if !options.difference(SortOptions::DESCENDING).is_empty()
++        || !matches!(this.native(), NativeObject::Array(_))
++    {
++        return Ok(None);
++    }
++
++    let length = this.length(activation)?;
++    let mut elements = Vec::with_capacity(length.max(0) as usize);
++    for i in 0..length {
++        let Some(value @ Value::Object(object)) = this.own_plain_element(i as u32, activation)
++        else {
++            return Ok(None);
++        };
++        if object.as_display_object().is_some() {
++            return Ok(None);
++        }
++        let Some(Value::Number(number)) = object.get_local_stored(field_name, activation) else {
++            return Ok(None);
++        };
++        let Some(key) = digits_key(number) else {
++            return Ok(None);
++        };
++        elements.push((key, i, value));
++    }
++
++    let descending = options.contains(SortOptions::DESCENDING);
++    qsort(&mut elements, |(a, ..), (b, ..)| {
++        let result = a.cmp(b);
++        Ok(if descending { result.reverse() } else { result })
++    })?;
++
++    for (i, (_, old, value)) in elements.into_iter().enumerate() {
++        if i as i32 != old {
++            this.replace_element(i as u32, value, activation);
++        }
++    }
++    Ok(Some(this.into()))
++}
++
+ /// Common code for both `Array.sort` and `Array.sortOn`.
+ fn sort_internal<'gc>(
+     activation: &mut Activation<'_, 'gc>,
+@@ -701,7 +771,9 @@ fn sort_internal<'gc>(
+         options.remove(SortOptions::DESCENDING);
+     }
+ 
+-    qsort(activation, &mut elements, &compare_fn, options)?;
++    qsort(&mut elements, |(_, a), (_, b)| {
++        compare_fn(activation, a, b, options)
++    })?;
+ 
+     if !is_sort_on && descending {
+         elements.reverse();
+@@ -740,11 +812,9 @@ fn sort_internal<'gc>(
+ }
+ 
+ /// Sort elements using the quicksort algorithm, mimicking Flash's behavior.
+-fn qsort<'gc>(
+-    activation: &mut Activation<'_, 'gc>,
+-    elements: &mut [(i32, Value<'gc>)],
+-    compare_fn: &CompareFn<'_, 'gc>,
+-    options: SortOptions,
++fn qsort<'gc, T: Copy>(
++    elements: &mut [T],
++    mut compare_fn: impl FnMut(&T, &T) -> Result<Ordering, Error<'gc>>,
+ ) -> Result<(), Error<'gc>> {
+     if elements.len() < 2 {
+         // One or no elements - nothing to do.
+@@ -762,7 +832,7 @@ fn qsort<'gc>(
+         }
+ 
+         // Flash always chooses the leftmost element as the pivot.
+-        let pivot = elements[low].1;
++        let pivot = elements[low];
+ 
+         let mut left = low + 1;
+         let mut right = high;
+@@ -770,8 +840,7 @@ fn qsort<'gc>(
+         loop {
+             // Find an element greater than the pivot from the left.
+             while left < right {
+-                let (_, item) = &elements[left];
+-                if compare_fn(activation, &pivot, item, options)?.is_le() {
++                if compare_fn(&pivot, &elements[left])?.is_le() {
+                     break;
+                 }
+                 left += 1;
+@@ -779,8 +848,7 @@ fn qsort<'gc>(
+ 
+             // Find an element lower than the pivot from the right.
+             while right > low {
+-                let (_, item) = &elements[right];
+-                if compare_fn(activation, &pivot, item, options)?.is_gt() {
++                if compare_fn(&pivot, &elements[right])?.is_gt() {
+                     break;
+                 }
+                 right -= 1;
+@@ -808,3 +876,24 @@ fn qsort<'gc>(
+ 
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn digits_compare_like_text() {
++        let mut numbers: Vec<u32> = (0..1200).collect();
++        numbers.extend([9999, 10000, 123456, 1234567, 9999999, 10000000, 99999999]);
++        for &a in &numbers {
++            for &b in &numbers {
++                let key = |n| digits_key(f64::from(n)).unwrap();
++                assert_eq!(key(a).cmp(&key(b)), a.to_string().cmp(&b.to_string()), "{a} {b}");
++            }
++        }
++        for n in [-1.0, 0.5, 100_000_000.0, f64::NAN, f64::INFINITY] {
++            assert_eq!(digits_key(n), None);
++        }
++        assert_eq!(digits_key(-0.0), digits_key(0.0));
++    }
++}
 diff --git a/core/src/avm1/known_function.rs b/core/src/avm1/known_function.rs
 new file mode 100644
-index 000000000..8e08085ee
+index 000000000..19c14c885
 --- /dev/null
 +++ b/core/src/avm1/known_function.rs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,662 @@
 +//! Runs a few well-known script functions directly instead of step by step.
 +//!
 +//! Some games keep each of their numbers scrambled, with a second copy to compare against, and
 +//! read them through a small getter. In a busy game that getter can be half of all script steps.
 +
-+use super::{Activation, Object, Value};
-+use crate::string::{AvmString, WStr};
++use super::object::NativeObject;
++use super::{Activation, Error, Object, Value};
 +use crate::ecma_conversions::f64_to_wrapping_i32;
++use crate::string::{AvmString, WStr};
++use crate::display_object::TDisplayObject;
 +use gc_arena::Collect;
++use ruffle_macros::istr;
 +
 +/// The code of this function up to its first `return`, with 255 for each constant pool index:
 +///
@@ -500,16 +742,16 @@ index 000000000..8e08085ee
 +/// The names used by a `GET_NUM` function.
 +#[derive(Copy, Clone, Collect)]
 +#[collect(no_drop)]
-+pub struct KnownFunction<'gc> {
++pub struct Getter<'gc> {
 +    holder: AvmString<'gc>,
 +    value: AvmString<'gc>,
 +    copy: AvmString<'gc>,
 +    key: AvmString<'gc>,
 +}
 +
-+impl<'gc> KnownFunction<'gc> {
++impl<'gc> Getter<'gc> {
 +    /// `code` must be the code of a function that has `this` in its first register.
-+    pub fn recognize(code: &[u8], constant_pool: &[Value<'gc>]) -> Option<Self> {
++    fn recognize(code: &[u8], constant_pool: &[Value<'gc>]) -> Option<Self> {
 +        let code = code.get(..GET_NUM.len())?;
 +        let mut names = Vec::new();
 +        for (&byte, &expected) in code.iter().zip(&GET_NUM) {
@@ -549,7 +791,7 @@ index 000000000..8e08085ee
 +
 +    /// Returns `None` if anything is out of the ordinary, in which case the script has to run.
 +    /// Nothing was done then, and nothing here can be noticed by a script.
-+    pub fn call(
++    fn call(
 +        &self,
 +        activation: &Activation<'_, 'gc>,
 +        this: Object<'gc>,
@@ -567,6 +809,562 @@ index 000000000..8e08085ee
 +        let copy = f64::from(f64_to_wrapping_i32(number(self.copy)?) ^ key_bits) - key * 2.0;
 +        (value == copy).then(|| Value::Number(value / 1000.0))
 +    }
++}
++
++/// Code in hexadecimal, with `??` for each byte of a constant pool index.
++///
++/// ```text
++/// function AddNum(num) {
++///     if (num.length) { SecNum.BadNum(); return undefined; }
++///     num = int((num + this.GetNum()) * 1000);
++///     var s = random(99999);
++///     var o = {s: s, n: num + s * 2 ^ s, x: int(num) ^ s};
++///     delete this._o;
++///     this._o = o;
++///     return o.num / 1000;
++/// }
++/// ```
++const ADD_NUM: &str = "\
++    960400040208??4e129d02001b00960b0006000000000000000008??1c96020008??5217960100033e960f000402\
++    060000000000000000040108??52478701000217960700040207e80300000c188701000217960500079f86010030\
++    870100031796020004021896020004036287010007179609000402040307020000000c4796020004036287010006\
++    1796110008??040308??040608??04070703000000438701000417960400040108??3a17960600040108??04044f\
++    960400040408??4e96050007e80300000d3e";
++
++/// ```text
++/// function bubbleSortOn(arr, prop) {
++///     var swapped;
++///     do {
++///         swapped = false;
++///         for (var i = 1; i < arr.length; i++) {
++///             if (arr[i - 1][prop] > arr[i][prop]) { /* swap them */ swapped = true; }
++///         }
++///     } while (swapped);
++/// }
++/// ```
++const BUBBLE_SORT: &str = "\
++    96010003870100041796020005008701000417960500070100000087010001179606000401040208??4e48129d02\
++    0076009609000402040107010000000b4e96020004054e960400040204014e96020004054e67129d02003d009609\
++    000402040107010000000b4e87010003179609000402040107010000000b960400040204014e4f96060004020401\
++    04034f96020005018701000417960200040150870100011799020079ff96020004049d020058ff";
++
++/// Where the loop starts in both versions of the function below.
++const ENERGY_LOOP_START: usize = 250;
++
++/// The loop that collects energy for `node`, up to where some was found:
++///
++/// ```text
++/// for (var i = 0; i < mines.length; i++) {
++///     if (mines[i].path.length > 0) {
++///         var mine = mines[i].mine;
++///         if (mine + '' != '' && mine + '' != 'undefined') {
++///             if (node._type == 'store' && mine._type == 'store') continue;
++///             if (mine._construction.GetNum() != mine._targetConstruction.GetNum()) continue;
++///             take = mine._energy.GetNum();
++///             if (take > needs) take = needs;
++///             if (take > 0) { .. }
++///         }
++///     }
++///     if (total >= needs) break;
++/// }
++/// ```
++///
++/// The second version doesn't have the comparison with `''`.
++const ENERGY_LOOP: [&str; 2] = [
++    "\
++    9606000404040608??4e48129d02008d02960400040604044e96020008??4e96020008??4e960900060000000000\
++    00000067129d02004202960400040604044e96030009????4e870100031796040008??04034796020008??49124c\
++    129d020011001796040008??04034796030009????4912129d02000102960400040808??4e96020008??494c129d\
++    02000f0017960400040308??4e96020008??49129d02000500990200d201960d00060000000000000000040308??\
++    4e96020008??52960d00060000000000000000040308??4e96020008??524912129d020005009902009701961000\
++    09????060000000000000000040308??4e96020008??521d96030009????1c96020004094812129d020009009605\
++    0009????04091d96030009????1c96090006000000000000000067129d02004501",
++    "\
++    9606000404040608??4e48129d02007502960400040604044e96020008??4e96020008??4e960900060000000000\
++    00000067129d02002a02960400040604044e96030009????4e870100031796040008??04034796020008??491212\
++    9d02000102960400040808??4e96020008??494c129d02000f0017960400040308??4e96020008??49129d020005\
++    00990200d201960d00060000000000000000040308??4e96020008??52960d00060000000000000000040308??4e\
++    96020008??524912129d02000500990200970196100009????060000000000000000040308??4e96020008??521d\
++    96030009????1c96020004094812129d0200090096050009????04091d96030009????1c96090006000000000000\
++    000067129d02004501",
++];
++
++/// The names in it. The empty ones are for the text, which is also in the constant pool.
++const ENERGY_NAMES: [&[&str]; 2] = [
++    &[
++        "length", "path", "length", "mine", "", "", "", "undefined", "_type", "store", "_type",
++        "store", "_construction", "GetNum", "_targetConstruction", "GetNum", "take", "_energy",
++        "GetNum", "take", "take", "take",
++    ],
++    &[
++        "length", "path", "length", "mine", "", "undefined", "_type", "store", "_type", "store",
++        "_construction", "GetNum", "_targetConstruction", "GetNum", "take", "_energy", "GetNum",
++        "take", "take", "take",
++    ],
++];
++
++/// The end of the loop.
++const ENERGY_LOOP_END: [(usize, &str); 2] = [
++    (884, "960400040a04094812129d020005009902001000960200040450870100041799020062fd"),
++    (860, "960400040a04094812129d02000500990200100096020004045087010004179902007afd"),
++];
++
++/// Compares code with one of the patterns above. Returns the constant pool strings it uses.
++fn matching_names<'gc>(
++    code: &[u8],
++    pattern: &str,
++    constant_pool: &[Value<'gc>],
++) -> Option<Vec<AvmString<'gc>>> {
++    let code = code.get(..pattern.len() / 2)?;
++    let mut names = Vec::new();
++    let mut index = Vec::new();
++    for (&byte, expected) in code.iter().zip(pattern.as_bytes().chunks(2)) {
++        if expected == b"??" {
++            index.push(byte);
++            continue;
++        }
++        // An index has one or two bytes, and another one never comes right after it.
++        match *std::mem::take(&mut index).as_slice() {
++            [] => {}
++            [low] => names.push(usize::from(low)),
++            [low, high] => names.push(usize::from(u16::from_le_bytes([low, high]))),
++            _ => return None,
++        }
++        let expected = std::str::from_utf8(expected).ok()?;
++        if u8::from_str_radix(expected, 16) != Ok(byte) {
++            return None;
++        }
++    }
++    names
++        .into_iter()
++        .map(|index| match constant_pool.get(index) {
++            Some(&Value::String(name)) => Some(name),
++            _ => None,
++        })
++        .collect()
++}
++
++fn is(name: AvmString<'_>, expected: &str) -> bool {
++    name.as_wstr() == WStr::from_units(expected.as_bytes())
++}
++
++/// The names used by an `ADD_NUM` function.
++#[derive(Copy, Clone, Collect)]
++#[collect(no_drop)]
++pub struct Adder<'gc> {
++    length: AvmString<'gc>,
++    get: AvmString<'gc>,
++    /// Of the new holder, in the order in which the code has them.
++    fields: [AvmString<'gc>; 3],
++    holder: AvmString<'gc>,
++    result: AvmString<'gc>,
++}
++
++/// The names used by an `ENERGY_LOOP`.
++#[derive(Copy, Clone, Collect)]
++#[collect(no_drop)]
++pub struct EnergyLoop<'gc> {
++    length: AvmString<'gc>,
++    path: AvmString<'gc>,
++    mine: AvmString<'gc>,
++    kind: AvmString<'gc>,
++    store: AvmString<'gc>,
++    construction: AvmString<'gc>,
++    target_construction: AvmString<'gc>,
++    energy: AvmString<'gc>,
++    get: AvmString<'gc>,
++}
++
++#[derive(Copy, Clone, Collect)]
++#[collect(no_drop)]
++pub enum KnownFunction<'gc> {
++    Get(Getter<'gc>),
++    Add(Adder<'gc>),
++    BubbleSort { length: AvmString<'gc> },
++    EnergyLoop(EnergyLoop<'gc>),
++}
++
++impl<'gc> KnownFunction<'gc> {
++    /// `registers` has those of the parameters, and `this` says whether the first register is
++    /// `this`.
++    pub fn recognize(
++        code: &[u8],
++        constant_pool: &[Value<'gc>],
++        registers: &[Option<u8>],
++        this: bool,
++    ) -> Option<Self> {
++        if this && registers.is_empty() {
++            return Getter::recognize(code, constant_pool).map(Self::Get);
++        }
++
++        if this && registers == [Some(2)] && code.len() == ADD_NUM.len() / 2 {
++            let names = matching_names(code, ADD_NUM, constant_pool)?;
++            let &[length, _, _, get, s, n, x, holder, holder2, result] = names.as_slice() else {
++                return None;
++            };
++            return (holder == holder2).then_some(Self::Add(Adder {
++                length,
++                get,
++                fields: [s, n, x],
++                holder,
++                result,
++            }));
++        }
++
++        if registers == [Some(2), Some(5)] && code.len() == BUBBLE_SORT.len() / 2 {
++            let names = matching_names(code, BUBBLE_SORT, constant_pool)?;
++            let &[length] = names.as_slice() else {
++                return None;
++            };
++            return is(length, "length").then_some(Self::BubbleSort { length });
++        }
++
++        if registers == [Some(8), Some(9)] {
++            for version in 0..2 {
++                let Some(names) = code.get(ENERGY_LOOP_START..).and_then(|code| {
++                    matching_names(code, ENERGY_LOOP[version], constant_pool)
++                }) else {
++                    continue;
++                };
++                let (end, end_pattern) = ENERGY_LOOP_END[version];
++                matching_names(code.get(end..)?, end_pattern, constant_pool)?;
++                let expected = ENERGY_NAMES[version];
++                if names.len() != expected.len()
++                    || !names.iter().zip(expected).all(|(&name, expected)| is(name, expected))
++                {
++                    return None;
++                }
++                let name = |wanted| {
++                    let i = expected.iter().position(|&name| name == wanted)?;
++                    Some(names[i])
++                };
++                return Some(Self::EnergyLoop(EnergyLoop {
++                    length: name("length")?,
++                    path: name("path")?,
++                    mine: name("mine")?,
++                    kind: name("_type")?,
++                    store: name("store")?,
++                    construction: name("_construction")?,
++                    target_construction: name("_targetConstruction")?,
++                    energy: name("_energy")?,
++                    get: name("GetNum")?,
++                }));
++            }
++        }
++
++        None
++    }
++
++    /// Returns `None` if anything is out of the ordinary, in which case the script has to run.
++    /// Nothing was done then that a script could notice.
++    pub fn call(
++        &self,
++        activation: &mut Activation<'_, 'gc>,
++        this: Object<'gc>,
++        args: &[Value<'gc>],
++    ) -> Option<Result<Value<'gc>, Error<'gc>>> {
++        match self {
++            Self::Get(getter) => getter.call(activation, this).map(Ok),
++            Self::Add(adder) => adder.call(activation, this, args),
++            Self::BubbleSort { length } => bubble_sort(activation, args, *length).map(Ok),
++            Self::EnergyLoop(_) => None,
++        }
++    }
++}
++
++/// The getter that `object.name()` would call, if it is a plain object of a class with one.
++fn getter_of<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    object: Object<'gc>,
++    name: AvmString<'gc>,
++) -> Option<Getter<'gc>> {
++    if !matches!(object.native_no_super(), NativeObject::None)
++        || object.has_own_property(activation, name)
++    {
++        return None;
++    }
++    let class = object.own_plain_value(istr!(activation, "__proto__"), activation)?;
++    let Value::Object(class) = class else {
++        return None;
++    };
++    let Value::Object(function) = class.own_plain_value(name, activation)? else {
++        return None;
++    };
++    match function.as_function()?.known(activation.swf_version())? {
++        KnownFunction::Get(getter) => Some(getter),
++        _ => None,
++    }
++}
++
++impl<'gc> Adder<'gc> {
++    fn call(
++        &self,
++        activation: &mut Activation<'_, 'gc>,
++        this: Object<'gc>,
++        args: &[Value<'gc>],
++    ) -> Option<Result<Value<'gc>, Error<'gc>>> {
++        let Some(&Value::Number(number)) = args.first() else {
++            return None;
++        };
++        // Numbers have no `length`, unless someone gave them one.
++        let resolve = istr!(activation, "__resolve");
++        let proto_name = istr!(activation, "__proto__");
++        let global = activation.global_object();
++        let Value::Object(constructor) =
++            global.own_plain_value(istr!(activation, "Number"), activation)?
++        else {
++            return None;
++        };
++        if !constructor.as_function()?.is_native() {
++            return None;
++        }
++        let Value::Object(class) =
++            constructor.own_plain_value(istr!(activation, "prototype"), activation)?
++        else {
++            return None;
++        };
++        let mut class = Some(class);
++        for _ in 0..8 {
++            let Some(object) = class else { break };
++            if object.has_own_property(activation, self.length)
++                || object.has_own_property(activation, resolve)
++            {
++                return None;
++            }
++            class = match object.own_plain_value(proto_name, activation) {
++                Some(Value::Object(object)) => Some(object),
++                _ => None,
++            };
++        }
++        if class.is_some() {
++            return None;
++        }
++
++        let getter = getter_of(activation, this, self.get)?;
++        let Some(Value::Number(old)) = getter.call(activation, this) else {
++            return None;
++        };
++        Some(self.store(activation, this, f64_to_wrapping_i32((number + old) * 1000.0)))
++    }
++
++    fn store(
++        &self,
++        activation: &mut Activation<'_, 'gc>,
++        this: Object<'gc>,
++        value: i32,
++    ) -> Result<Value<'gc>, Error<'gc>> {
++        let key = activation.context.rng.generate_random_number() % 99999;
++        let copy = f64_to_wrapping_i32(f64::from(value) + f64::from(key) * 2.0) ^ key;
++        let object = Object::new(
++            &activation.context.strings,
++            Some(activation.prototypes().object),
++        );
++        // The last field comes first.
++        let [s, n, x] = self.fields;
++        object.set(x, Value::from(value ^ key), activation)?;
++        object.set(n, Value::from(copy), activation)?;
++        object.set(s, Value::from(key), activation)?;
++        this.delete(activation, self.holder);
++        this.set(self.holder, Value::Object(object), activation)?;
++        let result = object.get(self.result, activation)?;
++        Ok((result.coerce_to_f64(activation)? / 1000.0).into())
++    }
++}
++
++/// All a bubble sort does is a stable sort, if it can't get confused by what it finds.
++fn bubble_sort<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    args: &[Value<'gc>],
++    length: AvmString<'gc>,
++) -> Option<Value<'gc>> {
++    let &[Value::Object(array), Value::String(field), ..] = args else {
++        return None;
++    };
++    if !matches!(array.native_no_super(), NativeObject::Array(_)) || array.is_watched() {
++        return None;
++    }
++    let Value::Number(length) = array.own_plain_value(length, activation)? else {
++        return None;
++    };
++    if !(0.0..=100_000.0).contains(&length) || length.fract() != 0.0 {
++        return None;
++    }
++
++    let mut elements = Vec::with_capacity(length as usize);
++    for i in 0..length as u32 {
++        let value = array.own_plain_element(i, activation)?;
++        let Value::Object(object) = value else {
++            return None;
++        };
++        if !matches!(object.native_no_super(), NativeObject::None) {
++            return None;
++        }
++        match object.own_plain_value(field, activation)? {
++            Value::Number(key) if !key.is_nan() => elements.push((key, i, value)),
++            _ => return None,
++        }
++    }
++    if elements.is_sorted_by(|(a, ..), (b, ..)| a <= b) {
++        return Some(Value::Undefined);
++    }
++
++    elements.sort_by(|(a, ..), (b, ..)| a.partial_cmp(b).expect("not NaN"));
++    for (i, &(_, old, value)) in elements.iter().enumerate() {
++        if i != old as usize {
++            array.replace_element(i as u32, value, activation);
++        }
++    }
++    Some(Value::Undefined)
++}
++
++/// What one round of the energy loop comes to.
++enum Round {
++    /// Nothing happens.
++    Skipped,
++    /// `take` is set, and then nothing happens.
++    OnlySetsTake,
++    /// The script has to do this one.
++    Other,
++}
++
++impl<'gc> EnergyLoop<'gc> {
++    /// Where to call `skip_rounds`.
++    pub const START: usize = ENERGY_LOOP_START;
++
++    /// Moves on to the first mine that has something to give. What the script would do for
++    /// those before it has no effect.
++    pub fn skip_rounds(&self, activation: &mut Activation<'_, 'gc>) {
++        if let Some(next) = self.next_round(activation) {
++            activation.set_current_register(4, f64::from(next).into());
++        }
++    }
++
++    fn next_round(&self, activation: &mut Activation<'_, 'gc>) -> Option<u32> {
++        let Value::Number(first) = activation.current_register(4) else {
++            return None;
++        };
++        let Value::Object(mines) = activation.current_register(6) else {
++            return None;
++        };
++        let Value::Number(needs) = activation.current_register(9) else {
++            return None;
++        };
++        let Value::Number(total) = activation.current_register(10) else {
++            return None;
++        };
++        // Otherwise the loop ends after the next round in any case.
++        if !(total < needs)
++            || !(0.0..=1_000_000.0).contains(&first)
++            || first.fract() != 0.0
++            || !matches!(mines.native_no_super(), NativeObject::Array(_))
++        {
++            return None;
++        }
++        let Value::Number(length) = mines.own_plain_value(self.length, activation)? else {
++            return None;
++        };
++        if !(0.0..=1_000_000.0).contains(&length) || length.fract() != 0.0 {
++            return None;
++        }
++        let node = live_object(activation, activation.current_register(8))?;
++        let Value::String(node_kind) = node.own_plain_value(self.kind, activation)? else {
++            return None;
++        };
++        let for_store = node_kind == self.store;
++
++        // Whoever looks at `take` afterwards has to find the last value.
++        let mut last_take = None;
++        for i in first as u32..length as u32 {
++            match self.round(activation, mines, i, for_store, needs) {
++                Some(Round::Skipped) => {}
++                Some(Round::OnlySetsTake) => last_take = Some(i),
++                // If this one finds something, it sets `take` itself.
++                Some(Round::Other) => return Some(i),
++                None => return Some(last_take.unwrap_or(i)),
++            }
++        }
++        Some(last_take.unwrap_or(length as u32).max(first as u32))
++    }
++
++    /// Returns `None` if anything is out of the ordinary.
++    fn round(
++        &self,
++        activation: &mut Activation<'_, 'gc>,
++        mines: Object<'gc>,
++        index: u32,
++        for_store: bool,
++        needs: f64,
++    ) -> Option<Round> {
++        let Value::Object(entry) = mines.own_plain_element(index, activation)? else {
++            return None;
++        };
++        let Value::Object(path) = entry.own_plain_value(self.path, activation)? else {
++            return None;
++        };
++        let Value::Number(path_length) = path.own_plain_value(self.length, activation)? else {
++            return None;
++        };
++        if !(path_length > 0.0) {
++            return Some(Round::Skipped);
++        }
++
++        // The path of a clip that is there is never empty, nor `undefined`.
++        let mine = live_object(activation, entry.own_plain_value(self.mine, activation)?)?;
++        if for_store {
++            let Value::String(kind) = mine.own_plain_value(self.kind, activation)? else {
++                return None;
++            };
++            if kind == self.store {
++                return Some(Round::Skipped);
++            }
++        }
++
++        let construction = self.number(activation, mine, self.construction)?;
++        let target = self.number(activation, mine, self.target_construction)?;
++        if construction != target {
++            return Some(Round::Skipped);
++        }
++        let energy = self.number(activation, mine, self.energy)?;
++        let take = if energy < needs { energy } else { needs };
++        Some(if take > 0.0 {
++            Round::Other
++        } else {
++            Round::OnlySetsTake
++        })
++    }
++
++    fn number(
++        &self,
++        activation: &mut Activation<'_, 'gc>,
++        object: Object<'gc>,
++        name: AvmString<'gc>,
++    ) -> Option<f64> {
++        let Value::Object(number) = object.own_plain_value(name, activation)? else {
++            return None;
++        };
++        match getter_of(activation, number, self.get)?.call(activation, number)? {
++            Value::Number(number) => Some(number),
++            _ => None,
++        }
++    }
++}
++
++/// The object of a movie clip that is still there.
++fn live_object<'gc>(
++    activation: &mut Activation<'_, 'gc>,
++    clip: Value<'gc>,
++) -> Option<Object<'gc>> {
++    let object = match clip {
++        Value::MovieClip(reference) => match reference.resolve_reference(activation)? {
++            (true, object, _) => object,
++            _ => return None,
++        },
++        Value::Object(object) => object,
++        _ => return None,
++    };
++    let clip = object.as_display_object_no_super()?.as_movie_clip()?;
++    (!clip.avm1_removed() && clip.object1().is_some_and(|own| Object::ptr_eq(own, object)))
++        .then_some(object)
 +}
 diff --git a/core/src/avm1/object.rs b/core/src/avm1/object.rs
 index 12d9df2cc..faa48a175 100644
@@ -590,7 +1388,7 @@ index 12d9df2cc..faa48a175 100644
              match result {
                  Err(Error::PropertyRecursionLimit) => {
 diff --git a/core/src/avm1/object/script_object.rs b/core/src/avm1/object/script_object.rs
-index ce623073c..11a6e71c4 100644
+index ce623073c..19786c27f 100644
 --- a/core/src/avm1/object/script_object.rs
 +++ b/core/src/avm1/object/script_object.rs
 @@ -1,3 +1,4 @@
@@ -598,16 +1396,19 @@ index ce623073c..11a6e71c4 100644
  use crate::avm1::activation::Activation;
  use crate::avm1::error::Error;
  use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
-@@ -6,7 +7,7 @@ use crate::avm1::property::{Attribute, Property};
+@@ -6,9 +7,9 @@ use crate::avm1::property::{Attribute, Property};
  use crate::avm1::property_map::{Entry, PropertyMap};
  use crate::avm1::{ObjectPtr, Value};
  use crate::context::UpdateContext;
 -use crate::display_object::{DisplayObject, TDisplayObject as _};
 +use crate::display_object::{DisplayObject, TDisplayObject as _, TDisplayObjectContainer};
  use crate::ecma_conversions::f64_to_wrapping_i32;
- use crate::string::{AvmString, StringContext};
+-use crate::string::{AvmString, StringContext};
++use crate::string::{AvmString, StringContext, WStr};
  use core::{fmt, mem};
-@@ -421,6 +422,53 @@ impl<'gc> Object<'gc> {
+ use gc_arena::lock::RefLock;
+ use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
+@@ -421,6 +422,92 @@ impl<'gc> Object<'gc> {
          }
      }
  
@@ -658,10 +1459,49 @@ index ce623073c..11a6e71c4 100644
 +            .map(|property| property.data())
 +    }
 +
++    /// The same as `own_plain_value` for the element of an array.
++    pub(crate) fn own_plain_element(
++        self,
++        index: u32,
++        activation: &Activation<'_, 'gc>,
++    ) -> Option<Value<'gc>> {
++        let mut buffer = [0; 10];
++        self.0
++            .borrow()
++            .properties
++            .get(index_name(index, &mut buffer), activation.is_case_sensitive())
++            .filter(|property| {
++                property.getter().is_none() && property.allow_swf_version(activation.swf_version())
++            })
++            .map(|property| property.data())
++    }
++
++    /// Changes an element that `own_plain_element` found.
++    pub(crate) fn replace_element(
++        self,
++        index: u32,
++        value: Value<'gc>,
++        activation: &Activation<'_, 'gc>,
++    ) {
++        let mut buffer = [0; 10];
++        if let Some(property) = self
++            .0
++            .borrow_mut(activation.gc())
++            .properties
++            .get_mut(index_name(index, &mut buffer), activation.is_case_sensitive())
++        {
++            property.set_data(value);
++        }
++    }
++
++    pub(crate) fn is_watched(self) -> bool {
++        !self.0.borrow().watchers.is_empty()
++    }
++
      /// Call a property setter defined on this object.
      ///
      /// Returns the value returned by the setter if the setter was present and
-@@ -563,6 +611,10 @@ impl<'gc> Object<'gc> {
+@@ -563,6 +650,10 @@ impl<'gc> Object<'gc> {
  
          let mut result = Ok(());
  
@@ -672,7 +1512,7 @@ index ce623073c..11a6e71c4 100644
          // We can watch built-in properties (like tabEnabled), so property_id
          // might be 0 in that case.
          // TODO How should we handle this situation? Add some tests.
-@@ -726,7 +778,14 @@ impl<'gc> Object<'gc> {
+@@ -726,7 +817,14 @@ impl<'gc> Object<'gc> {
              return zuper.proto(activation);
          }
  
@@ -688,7 +1528,7 @@ index ce623073c..11a6e71c4 100644
      }
  
      /// Retrieve the `prototype` of this object, as if it was a function.
-@@ -761,6 +820,83 @@ impl<'gc> Object<'gc> {
+@@ -761,6 +859,83 @@ impl<'gc> Object<'gc> {
          dobj.is_some_and(|o| stage_object::has_display_object_property(o, activation, name))
      }
  
@@ -772,7 +1612,7 @@ index ce623073c..11a6e71c4 100644
      /// Checks if the object has a given named property on itself (and not,
      /// say, the object's prototype or superclass)
      pub fn has_own_property(
-@@ -885,7 +1021,7 @@ impl<'gc> Object<'gc> {
+@@ -885,7 +1060,7 @@ impl<'gc> Object<'gc> {
          write.interfaces.get_or_insert(iface_list);
      }
  
@@ -781,6 +1621,26 @@ index ce623073c..11a6e71c4 100644
          self.0.borrow().native
      }
  
+@@ -1041,6 +1216,19 @@ impl<'gc> Object<'gc> {
+     }
+ }
+ 
++/// Writes the number to the end of the buffer.
++fn index_name(mut index: u32, buffer: &mut [u8; 10]) -> &WStr {
++    let mut start = buffer.len();
++    loop {
++        start -= 1;
++        buffer[start] = b'0' + (index % 10) as u8;
++        index /= 10;
++        if index == 0 {
++            return WStr::from_units(&buffer[start..]);
++        }
++    }
++}
++
+ fn parse_array_index(name: AvmString<'_>) -> Option<i32> {
+     let name = name.trim_start_matches(|c| match u8::try_from(c) {
+         Ok(c) => c.is_ascii_whitespace(),
 diff --git a/core/src/avm1/object/stage_object.rs b/core/src/avm1/object/stage_object.rs
 index 0ac906701..1d18b3724 100644
 --- a/core/src/avm1/object/stage_object.rs
@@ -808,7 +1668,7 @@ index 0ac906701..1d18b3724 100644
          let value = child
              .object1()
 diff --git a/core/src/avm1/object_reference.rs b/core/src/avm1/object_reference.rs
-index 4bf808510..6d2d73581 100644
+index 4bf808510..9adf8353b 100644
 --- a/core/src/avm1/object_reference.rs
 +++ b/core/src/avm1/object_reference.rs
 @@ -1,6 +1,6 @@
@@ -946,16 +1806,30 @@ index 4bf808510..6d2d73581 100644
              cached_object: None.into(),
          };
          Self(Gc::new(gc, mc_ref))
+@@ -196,7 +277,11 @@ impl<'gc> MovieClipReference<'gc> {
+             None => istr!(""),
+             // Found the reference, cached, we can't re-use `self.path` sadly, it would be quicker if we could
+             // But if the clip has been re-named, since being created then `mc.path() != path`
+-            Some((true, _, dobj)) => AvmString::new(activation.gc(), dobj.path()),
++            Some((true, _, dobj)) => dobj
++                .as_movie_clip()
++                .and_then(|clip| CachedMovieClipPath::get(activation.gc(), clip))
++                .map(|path| path.full_path)
++                .unwrap_or_else(|| AvmString::new(activation.gc(), dobj.path())),
+             // Found the reference, un-cached, so our cached path must be correct
+             Some((false, _, _)) => self.0.path.full_path,
+         }
 diff --git a/core/src/avm1/property_map.rs b/core/src/avm1/property_map.rs
-index 74fbe1760..25e454b2c 100644
+index 74fbe1760..009e366b8 100644
 --- a/core/src/avm1/property_map.rs
 +++ b/core/src/avm1/property_map.rs
-@@ -4,79 +4,197 @@
+@@ -4,79 +4,201 @@
  //! the insertion order of properties, which is necessary for accurate
  //! enumeration order.
  
 -use crate::string::{AvmString, WStr, utils as string_utils};
 -use fnv::FnvBuildHasher;
++use crate::display_object::quiet;
 +use crate::string::{AvmString, WStr, name_hash};
  use gc_arena::Collect;
  use indexmap::{Equivalent, IndexMap};
@@ -1139,18 +2013,19 @@ index 74fbe1760..25e454b2c 100644
 -            match self.0.get_index_of(&CaseInsensitive(key.as_ref())) {
 -                Some(index) => Entry::Occupied(OccupiedEntry {
 -                    map: &mut self.0,
--                    index,
++        match self.find(&key, case_sensitive) {
++            Some(index) => {
++                quiet::property_changes(key.name_hash());
++                Entry::Occupied(OccupiedEntry {
++                    map: &mut self.map,
+                     index,
 -                }),
 -                None => Entry::Vacant(VacantEntry {
 -                    map: &mut self.0,
 -                    key,
 -                }),
--            }
-+        match self.find(&key, case_sensitive) {
-+            Some(index) => Entry::Occupied(OccupiedEntry {
-+                map: &mut self.map,
-+                index,
-+            }),
++                })
+             }
 +            None => Entry::Vacant(VacantEntry { map: self, key }),
          }
      }
@@ -1195,7 +2070,7 @@ index 74fbe1760..25e454b2c 100644
      }
  
      pub fn insert(&mut self, key: AvmString<'gc>, value: V, case_sensitive: bool) -> Option<V> {
-@@ -91,21 +209,18 @@ impl<'gc, V> PropertyMap<'gc, V> {
+@@ -91,21 +213,18 @@ impl<'gc, V> PropertyMap<'gc, V> {
  
      /// Returns the value tuples in Flash's iteration order (most recently added first).
      pub fn iter(&self) -> impl Iterator<Item = (AvmString<'gc>, &V)> {
@@ -1222,7 +2097,7 @@ index 74fbe1760..25e454b2c 100644
      }
  }
  
-@@ -139,44 +254,48 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
+@@ -139,44 +258,50 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
  }
  
  pub struct VacantEntry<'gc, 'a, V> {
@@ -1234,7 +2109,9 @@ index 74fbe1760..25e454b2c 100644
  impl<V> VacantEntry<'_, '_, V> {
      pub fn insert(self, value: V) {
 -        self.map.insert(PropertyName(self.key), value);
-+        self.map.seen |= seen_bit(self.key.name_hash());
++        let hash = self.key.name_hash();
++        quiet::property_added(hash, self.map.without.get() != 0);
++        self.map.seen |= seen_bit(hash);
 +        self.map.without.set(0);
 +        self.map.map.insert(PropertyName(self.key), value);
      }
@@ -1283,7 +2160,7 @@ index 74fbe1760..25e454b2c 100644
      }
  }
  
-@@ -191,12 +310,7 @@ struct PropertyName<'gc>(AvmString<'gc>);
+@@ -191,12 +316,7 @@ struct PropertyName<'gc>(AvmString<'gc>);
  
  impl Hash for PropertyName<'_> {
      fn hash<H: Hasher>(&self, state: &mut H) {
@@ -1298,7 +2175,7 @@ index 74fbe1760..25e454b2c 100644
 -    state.write_u8(0xff);
 -}
 diff --git a/core/src/avm1/runtime.rs b/core/src/avm1/runtime.rs
-index 3bbddf3c6..f05ad245e 100644
+index 3bbddf3c6..116e55164 100644
 --- a/core/src/avm1/runtime.rs
 +++ b/core/src/avm1/runtime.rs
 @@ -1,3 +1,5 @@
@@ -1307,7 +2184,25 @@ index 3bbddf3c6..f05ad245e 100644
  use crate::avm1::function::ExecutionReason;
  use crate::avm1::globals::as_broadcaster::BroadcasterFunctions;
  use crate::avm1::globals::{as_broadcaster, create_globals};
-@@ -302,6 +304,25 @@ impl<'gc> Avm1<'gc> {
+@@ -91,6 +93,9 @@ pub struct Avm1<'gc> {
+     /// The list of all movie clips in execution order.
+     clip_exec_list: Option<MovieClip<'gc>>,
+ 
++    /// Whether any clip may be waiting for its removal at the start of the next frame.
++    pub has_pending_removals: bool,
++
+     /// If getBounds / getRect is called on a MovieClip with invalid bounds and the
+     /// target space is identical to the origin space, but the target is not the
+     /// MovieClip itself, the call can return either the default invalid rectangle
+@@ -128,6 +133,7 @@ impl<'gc> Avm1<'gc> {
+             max_recursion_depth: 255,
+             has_mouse_listener: false,
+             clip_exec_list: None,
++            has_pending_removals: false,
+ 
+             #[cfg(feature = "avm_debug")]
+             debug_output: false,
+@@ -302,6 +308,25 @@ impl<'gc> Avm1<'gc> {
              return;
          }
  
@@ -1333,7 +2228,7 @@ index 3bbddf3c6..f05ad245e 100644
          let name_utf8 = &name.to_utf8_lossy();
          let mut activation =
              Activation::from_nothing(context, ActivationIdentifier::root(name_utf8), active_clip);
-@@ -380,6 +401,10 @@ impl<'gc> Avm1<'gc> {
+@@ -380,6 +405,10 @@ impl<'gc> Avm1<'gc> {
          self.stack.push(value);
      }
  
@@ -1344,6 +2239,27 @@ index 3bbddf3c6..f05ad245e 100644
      pub fn pop(&mut self) -> Value<'gc> {
          let value = self.stack.pop().unwrap_or_else(|| {
              tracing::warn!("Avm1::pop: Stack underflow");
+@@ -484,6 +513,10 @@ impl<'gc> Avm1<'gc> {
+     /// Remove all display objects pending removal
+     /// See [`find_display_objects_pending_removal`] for details
+     fn remove_pending(context: &mut UpdateContext<'gc>) {
++        if !context.avm1.has_pending_removals {
++            return;
++        }
++
+         // Storage for objects to remove
+         // Have to do this in two passes to avoid borrow-mut while already borrowed
+         let mut out = Vec::new();
+@@ -493,6 +526,9 @@ impl<'gc> Avm1<'gc> {
+             Self::find_display_objects_pending_removal(level, &mut out);
+         }
+ 
++        // Only stop looking once there was nothing left to find.
++        context.avm1.has_pending_removals = !out.is_empty();
++
+         for &child in &out {
+             // Get the parent of this object
+             if let Some(parent_container) = child.parent().and_then(|p| p.as_container()) {
 diff --git a/core/src/backend/audio/decoders.rs b/core/src/backend/audio/decoders.rs
 index 248848371..e1e72616b 100644
 --- a/core/src/backend/audio/decoders.rs
@@ -1928,29 +2844,169 @@ index b98eb3f76..4ea4a38fa 100644
 +        }
 +    }
 +}
+diff --git a/core/src/bitmap/operations.rs b/core/src/bitmap/operations.rs
+index d573665c1..55d7ea128 100644
+--- a/core/src/bitmap/operations.rs
++++ b/core/src/bitmap/operations.rs
+@@ -1538,6 +1538,7 @@ pub fn draw<'gc>(
+         is_offscreen: true,
+         use_bitmap_cache: false,
+         stage: context.stage,
++        glide: None,
+     };
+ 
+     // Make the screen opacity match the opacity of this bitmap
+diff --git a/core/src/context.rs b/core/src/context.rs
+index b24e67dc5..37344efb3 100644
+--- a/core/src/context.rs
++++ b/core/src/context.rs
+@@ -1,5 +1,6 @@
+ //! Contexts and helper types passed between functions.
+ 
++use crate::display_object::glide::GlideClock;
+ use crate::PlayerMode;
+ use crate::avm_rng::AvmRng;
+ use crate::avm1::Attribute;
+@@ -584,6 +585,9 @@ pub struct RenderContext<'a, 'gc> {
+ 
+     /// The current player's stage (including all loaded levels)
+     pub stage: Stage<'gc>,
++
++    /// For smooth motion, if this is for the screen.
++    pub glide: Option<&'a GlideClock>,
+ }
+ 
+ impl<'gc> RenderContext<'_, 'gc> {
 diff --git a/core/src/display_object.rs b/core/src/display_object.rs
-index 4575178e9..5ebe770cc 100644
+index 4575178e9..28c9b461a 100644
 --- a/core/src/display_object.rs
 +++ b/core/src/display_object.rs
-@@ -30,6 +30,7 @@ use swf::{ColorTransform, Fixed8};
+@@ -18,6 +18,7 @@ use gc_arena::barrier::{Write, unlock};
+ use gc_arena::lock::Lock;
+ use gc_arena::{Collect, Gc, Mutation};
+ use ruffle_macros::{enum_trait_object, istr};
++use ruffle_render::commands::Command;
+ use ruffle_render::perspective_projection::PerspectiveProjection;
+ use ruffle_render::pixel_bender::PixelBenderShaderHandle;
+ use ruffle_render::transform::{Transform, TransformStack};
+@@ -30,6 +31,9 @@ use swf::{ColorTransform, Fixed8};
  
  mod avm1_button;
  mod avm2_button;
 +pub mod child_names;
++pub mod glide;
++pub mod quiet;
  mod bitmap;
  mod container;
  mod edit_text;
-@@ -113,6 +114,9 @@ pub struct BitmapCache {
+@@ -113,6 +117,106 @@ pub struct BitmapCache {
  
      /// Whether we warned that this bitmap was too large to be cached
      warned_for_oversize: bool,
 +
 +    /// How many pictures in a row this object looked the same without having a bitmap.
-+    unchanged_pictures: u8,
++    unchanged_pictures: u16,
++
++    /// How many pictures the present bitmap was used for.
++    used_pictures: u16,
++
++    /// How many bitmaps in a row were hardly used before the object changed.
++    wasted_bitmaps: u8,
++
++    /// How many commands it took to draw the object itself the last time.
++    commands: usize,
++
++    /// The commands that drew the object itself, if they can be used again.
++    recording: Option<Recording>,
++}
++
++/// What it took to draw an object that was all in view.
++///
++/// As long as the object looks the same, which is what `BitmapCache` finds out, it can be drawn
++/// again at another place like this without going through its children.
++#[derive(Clone, Debug)]
++struct Recording {
++    commands: Vec<Command>,
++    color_transform: ColorTransform,
++    /// The corner of the bounds, relative to the object.
++    corner: Point<Twips>,
++    /// Where the object was.
++    x: Twips,
++    y: Twips,
++}
++
++impl Recording {
++    /// How far an object at this place has to move for its bounds to start at a whole pixel.
++    fn snap(corner: Point<Twips>, x: Twips, y: Twips) -> (Twips, Twips) {
++        let corner = Matrix {
++            tx: x + corner.x,
++            ty: y + corner.y,
++            ..Default::default()
++        };
++        let mut snapped = corner;
++        PixelSnapping::Always.apply(&mut snapped);
++        (snapped.tx - corner.tx, snapped.ty - corner.ty)
++    }
++
++    fn new(
++        commands: &[Command],
++        transform: &Transform,
++        bounds: &Rectangle<Twips>,
++    ) -> Option<Self> {
++        let is_simple = |command: &Command| {
++            matches!(
++                command,
++                Command::RenderShape { .. } | Command::RenderBitmap { .. }
++            )
++        };
++        commands.iter().all(is_simple).then(|| {
++            let (x, y) = (transform.matrix.tx, transform.matrix.ty);
++            Self {
++                commands: commands.to_vec(),
++                color_transform: transform.color_transform,
++                corner: Point::new(bounds.x_min - x, bounds.y_min - y),
++                x,
++                y,
++            }
++        })
++    }
++
++    /// Draws the object at another place.
++    fn play(&self, commands: &mut CommandList, x: Twips, y: Twips) {
++        let from = Self::snap(self.corner, self.x, self.y);
++        let to = Self::snap(self.corner, x, y);
++        let dx = x + to.0 - self.x - from.0;
++        let dy = y + to.1 - self.y - from.1;
++        let moved = |transform: &Transform| {
++            let mut transform = transform.clone();
++            transform.matrix.tx += dx;
++            transform.matrix.ty += dy;
++            transform
++        };
++        for command in &self.commands {
++            match command {
++                Command::RenderShape { shape, transform } => {
++                    commands.render_shape(shape.clone(), moved(transform));
++                }
++                Command::RenderBitmap {
++                    bitmap,
++                    transform,
++                    smoothing,
++                    pixel_snapping,
++                } => commands.render_bitmap(
++                    bitmap.clone(),
++                    moved(transform),
++                    *smoothing,
++                    *pixel_snapping,
++                ),
++                _ => unreachable!("Only these are recorded"),
++            }
++        }
++    }
  }
  
  impl BitmapCache {
-@@ -124,6 +128,37 @@ impl BitmapCache {
+@@ -124,6 +228,52 @@ impl BitmapCache {
          self.matrix_a = f32::NAN;
      }
  
@@ -1958,9 +3014,14 @@ index 4575178e9..5ebe770cc 100644
 +    ///
 +    /// Filling a bitmap takes a render pass of its own, which only pays off if the bitmap gets used
 +    /// again. Things that change all the time, or that only exist for a moment, never get there.
++    /// Neither do those that take a few small draws, but would fill a large bitmap.
 +    /// Only for objects that look the same either way.
 +    fn should_draw_directly(&mut self, matrix: &Matrix, width: u32, height: u32) -> bool {
-+        const PICTURES: u8 = 4;
++        const PICTURES: u16 = 4;
++        const MOST_DOUBLINGS: u8 = 6;
++        const GOOD_USE: u16 = 60;
++        const COMMANDS: usize = 4;
++        const PIXELS_PER_COMMAND: usize = 128 * 128;
 +
 +        let is_changed = self.matrix_a != matrix.a
 +            || self.matrix_b != matrix.b
@@ -1976,35 +3037,100 @@ index 4575178e9..5ebe770cc 100644
 +            self.source_width = width;
 +            self.source_height = height;
 +            self.unchanged_pictures = 0;
-+            self.bitmap = None;
++            self.recording = None;
++            if self.bitmap.take().is_some() {
++                self.wasted_bitmaps = if self.used_pictures < GOOD_USE {
++                    (self.wasted_bitmaps + 1).min(MOST_DOUBLINGS)
++                } else {
++                    0
++                };
++            }
 +        }
 +        if self.bitmap.is_some() {
++            self.used_pictures = self.used_pictures.saturating_add(1);
 +            return false;
 +        }
++        self.used_pictures = 0;
 +        self.unchanged_pictures = self.unchanged_pictures.saturating_add(1);
-+        self.unchanged_pictures < PICTURES
++        self.unchanged_pictures < PICTURES << self.wasted_bitmaps
++            || self.commands <= COMMANDS + width as usize * height as usize / PIXELS_PER_COMMAND
 +    }
 +
      fn is_dirty(&self, other: &Matrix, source_width: u32, source_height: u32) -> bool {
          self.matrix_a != other.a
              || self.matrix_b != other.b
-@@ -619,6 +654,7 @@ impl<'gc> DisplayObjectBase<'gc> {
+@@ -154,6 +304,7 @@ impl BitmapCache {
+         self.source_width = source_width;
+         self.source_height = source_height;
+         self.draw_offset = draw_offset;
++        self.recording = None;
+         if let Some(current) = &mut self.bitmap
+             && current.width == actual_width
+             && current.height == actual_height
+@@ -270,6 +421,8 @@ pub struct DisplayObjectBase<'gc> {
+     // The transform of this display object.
+     // (Split into several fields for easier access)
+     matrix: Cell<Matrix>,
++    #[collect(require_static)]
++    glide: Cell<glide::Glide>,
+     color_transform: Cell<ColorTransform>,
+     perspective_projection: Cell<Option<PerspectiveProjection>>,
+ 
+@@ -346,6 +499,7 @@ impl Default for DisplayObjectBase<'_> {
+             name: Lock::new(None),
+             clip_depth: Default::default(),
+             matrix: Default::default(),
++            glide: Default::default(),
+             color_transform: Default::default(),
+             perspective_projection: Default::default(),
+             rotation: Cell::new(Degrees::from_radians(0.0)),
+@@ -619,6 +773,8 @@ impl<'gc> DisplayObjectBase<'gc> {
      }
  
      fn set_name(this: &Write<Self>, name: AvmString<'gc>) {
 +        child_names::add(name.name_hash());
++        quiet::child_named(name.name_hash());
          unlock!(this, Self, name).set(Some(name));
      }
  
-@@ -966,6 +1002,7 @@ pub fn render_base<'gc>(
+@@ -955,7 +1111,20 @@ pub fn render_base<'gc>(
+     }
+ 
+     if options.apply_transform {
+-        let transform = this.base().transform(options.apply_matrix);
++        let mut transform = this.base().transform(options.apply_matrix);
++        if options.apply_matrix
++            && let Some(clock) = context.glide
++        {
++            let base = Gc::as_ref(this.base());
++            let mut glide = base.glide.get();
++            let name = base.name.get();
++            glide.apply(
++                &mut transform.matrix,
++                name.as_ref().map(|name| name.as_wstr()),
++                clock,
++            );
++            base.glide.set(glide);
++        }
+         context.transform_stack.push(&transform);
+     }
+ 
+@@ -966,6 +1135,14 @@ pub fn render_base<'gc>(
          None
      };
  
++    if original_commands.is_none() && context.use_bitmap_cache && play_recording(this, context) {
++        if options.apply_transform {
++            context.transform_stack.pop();
++        }
++        return;
++    }
++
 +    let mut snapped_transform = None;
      let cache_info = if context.use_bitmap_cache && this.is_bitmap_cached() {
          let mut cache_info: Option<DrawCacheInfo> = None;
          let base_transform = context.transform_stack.transform();
-@@ -978,6 +1015,19 @@ pub fn render_base<'gc>(
+@@ -978,6 +1155,19 @@ pub fn render_base<'gc>(
          let mut filters: Vec<Filter> = this.filters().to_owned();
          let swf_version = this.swf_version();
          filters.retain(|f| !f.impotent());
@@ -2024,7 +3150,7 @@ index 4575178e9..5ebe770cc 100644
  
          if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
              let width = bounds.width().to_pixels().ceil().max(0.0);
-@@ -1004,7 +1054,21 @@ pub fn render_base<'gc>(
+@@ -1004,7 +1194,21 @@ pub fn render_base<'gc>(
                      y_max: filter_rect.y_max.to_pixels().ceil() as i32,
                  };
                  let draw_offset = Point::new(filter_rect.x_min, filter_rect.y_min);
@@ -2042,28 +3168,108 @@ index 4575178e9..5ebe770cc 100644
 +                    let mut snapped = base_transform.clone();
 +                    snapped.matrix.tx += origin.tx - bounds.x_min;
 +                    snapped.matrix.ty += origin.ty - bounds.y_min;
-+                    snapped_transform = Some(snapped);
++                    snapped_transform = Some((snapped, base_transform, bounds));
 +                } else if cache.is_dirty(&base_transform.matrix, width, height) {
                      cache.update(
                          context.renderer,
                          base_transform.matrix,
-@@ -1113,6 +1177,12 @@ pub fn render_base<'gc>(
+@@ -1081,6 +1285,7 @@ pub fn render_base<'gc>(
+                 is_offscreen: true,
+                 use_bitmap_cache: true,
+                 stage: context.stage,
++                glide: None,
+             };
+             this.render_self(&mut offscreen_context);
+             offscreen_context.cache_draws.push(BitmapCacheEntry {
+@@ -1113,6 +1318,33 @@ pub fn render_base<'gc>(
              },
              &options,
          );
-+    } else if let Some(transform) = snapped_transform {
++    } else if let Some((transform, base_transform, bounds)) = snapped_transform {
 +        let mut transform_stack = TransformStack::new();
 +        transform_stack.push(&transform);
 +        std::mem::swap(context.transform_stack, &mut transform_stack);
++        let start = context.commands.commands.len();
++        let was_moving = context.glide.is_some_and(|clock| clock.take_moving());
 +        this.render_self(context);
 +        std::mem::swap(context.transform_stack, &mut transform_stack);
++        // Whether something inside is on its way.
++        let is_moving = context.glide.is_some_and(|clock| clock.take_moving());
++        if let Some(clock) = context.glide
++            && (was_moving || is_moving)
++        {
++            clock.set_moving();
++        }
++        let commands = &context.commands.commands[start..];
++        if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
++            cache.commands = commands.len();
++            cache.recording = if is_moving
++                || context.commands.drawing_mask()
++                || !is_inside(&bounds, &view_area(context, Twips::ZERO))
++            {
++                None
++            } else {
++                Recording::new(commands, &base_transform, &bounds)
++            };
++        }
      } else {
          if let Some(background) = this.opaque_background() {
              // This is intended for use with cacheAsBitmap, but can be set for non-cached objects too
-@@ -1159,6 +1229,26 @@ pub fn render_base<'gc>(
+@@ -1159,6 +1391,77 @@ pub fn render_base<'gc>(
      }
  }
  
++/// Draws an object the way it was drawn before, if it still looks like that.
++fn play_recording<'gc>(this: DisplayObject<'gc>, context: &mut RenderContext<'_, 'gc>) -> bool {
++    let base = Gc::as_ref(this.base());
++    let has_recording = |cache: &BitmapCache| cache.recording.is_some();
++    if context.is_offscreen
++        || !base.bitmap_cache_mut().as_ref().is_some_and(has_recording)
++        || context.commands.drawing_mask()
++        || !this.is_bitmap_cached()
++        || !this.filters().is_empty()
++        || this.opaque_background().is_some()
++        || this.masker().is_some()
++        || this.maskee().is_some()
++        || this.scroll_rect().is_some()
++    {
++        return false;
++    }
++    let Some(cache) = &mut *base.bitmap_cache_mut() else {
++        return false;
++    };
++    let transform = context.transform_stack.transform();
++    if let Some(recording) = &cache.recording
++        && recording.color_transform != transform.color_transform
++    {
++        return false;
++    }
++    let (width, height) = (cache.source_width, cache.source_height);
++    if !cache.should_draw_directly(&transform.matrix, width, height) {
++        return false;
++    }
++    // That drops the recording if the object has changed.
++    let Some(recording) = &cache.recording else {
++        return false;
++    };
++    let (x, y) = (transform.matrix.tx, transform.matrix.ty);
++    recording.play(&mut context.commands, x, y);
++    true
++}
++
++fn is_inside(area: &Rectangle<Twips>, other: &Rectangle<Twips>) -> bool {
++    area.is_valid()
++        && area.x_min >= other.x_min
++        && area.x_max <= other.x_max
++        && area.y_min >= other.y_min
++        && area.y_max <= other.y_max
++}
++
++/// The visible area in the coordinates of the transform stack, with a margin.
++pub(crate) fn view_area(context: &RenderContext<'_, '_>, margin: Twips) -> Rectangle<Twips> {
++    (context.stage.view_matrix() * context.stage.view_bounds()).grow(margin)
++}
++
 +/// Whether this may draw something outside of its bounds.
 +fn exceeds_bounds(this: DisplayObject<'_>, matrix: &Matrix) -> bool {
 +    if let DisplayObject::Graphic(graphic) = this {
@@ -2087,7 +3293,7 @@ index 4575178e9..5ebe770cc 100644
  /// This applies the **standard** method of `mask` and `scrollRect`.
  ///
  /// It uses the stencil buffer so that any pixel drawn in the mask will allow the inner contents to show.
-@@ -1916,7 +2006,7 @@ pub trait TDisplayObject<'gc>:
+@@ -1916,7 +2219,7 @@ pub trait TDisplayObject<'gc>:
      fn avm1_parent(self) -> Option<DisplayObject<'gc>> {
          self.parent()
              .filter(|p| p.as_stage().is_none())
@@ -2096,7 +3302,7 @@ index 4575178e9..5ebe770cc 100644
      }
  
      /// Retrieve the parent of this display object.
-@@ -2646,6 +2736,15 @@ pub trait TDisplayObject<'gc>:
+@@ -2646,6 +2949,15 @@ pub trait TDisplayObject<'gc>:
      /// Return the SWF that defines this display object.
      fn movie(self) -> Arc<SwfMovie>;
  
@@ -2112,7 +3318,7 @@ index 4575178e9..5ebe770cc 100644
      fn loader_info(self) -> Option<LoaderInfoObject<'gc>> {
          None
      }
-@@ -2671,7 +2770,7 @@ pub trait TDisplayObject<'gc>:
+@@ -2671,7 +2983,7 @@ pub trait TDisplayObject<'gc>:
                  break;
              }
              if let Some(parent) = root.avm1_parent() {
@@ -2121,7 +3327,7 @@ index 4575178e9..5ebe770cc 100644
                      root = parent;
                  } else {
                      // We've traversed upwards into a loader AVM2 movie, so break.
-@@ -2689,7 +2788,7 @@ pub trait TDisplayObject<'gc>:
+@@ -2689,7 +3001,7 @@ pub trait TDisplayObject<'gc>:
      fn avm1_root_no_lock(self) -> DisplayObject<'gc> {
          let mut root = self;
          while let Some(parent) = root.avm1_parent() {
@@ -2130,7 +3336,7 @@ index 4575178e9..5ebe770cc 100644
                  root = parent;
              } else {
                  // We've traversed upwards into a loader AVM2 movie, so break.
-@@ -2731,7 +2830,7 @@ pub trait TDisplayObject<'gc>:
+@@ -2731,7 +3043,7 @@ pub trait TDisplayObject<'gc>:
                  return parent;
              }
              if let Some(p_parent) = p.parent()
@@ -2139,7 +3345,7 @@ index 4575178e9..5ebe770cc 100644
              {
                  // We've traversed upwards into a loader AVM1 movie, so return the current parent.
                  return parent;
-@@ -2792,7 +2891,7 @@ pub trait TDisplayObject<'gc>:
+@@ -2792,7 +3104,7 @@ pub trait TDisplayObject<'gc>:
      /// clip; AVM2 clips get `rootN` while AVM1 clips get blank strings.
      #[no_dynamic]
      fn set_default_root_name(self, context: &mut UpdateContext<'gc>) {
@@ -2187,7 +3393,7 @@ index 000000000..8cdfbd1eb
 +    SEEN[word].load(Ordering::Relaxed) & bit != 0
 +}
 diff --git a/core/src/display_object/container.rs b/core/src/display_object/container.rs
-index 61b8459b8..453b3b12a 100644
+index 61b8459b8..325f59fa9 100644
 --- a/core/src/display_object/container.rs
 +++ b/core/src/display_object/container.rs
 @@ -6,13 +6,14 @@ use crate::avm2::{
@@ -2222,7 +3428,15 @@ index 61b8459b8..453b3b12a 100644
      /// Returns the number of children on the render list.
      #[no_dynamic]
      fn num_children(self) -> usize {
-@@ -886,6 +896,29 @@ impl<'gc> ChildContainer<'gc> {
+@@ -354,6 +364,7 @@ pub trait TDisplayObjectContainer<'gc>:
+ 
+                 // Mark that we have a pending removal
+                 raw_container.set_pending_removals(true);
++                context.avm1.has_pending_removals = true;
+ 
+                 // Re-Insert the child at the new depth
+                 raw_container.insert_child_into_depth_list(child.depth(), child);
+@@ -886,6 +897,29 @@ impl<'gc> ChildContainer<'gc> {
      ///
      /// If multiple children with the same name exist, the one that occurs
      /// first in the render list wins.
@@ -2252,10 +3466,252 @@ index 61b8459b8..453b3b12a 100644
      fn get_name(&self, name: &WStr, case_sensitive: bool) -> Option<DisplayObject<'gc>> {
          if self.has_pending_removals {
              // Find matching children by searching the depth list
+diff --git a/core/src/display_object/glide.rs b/core/src/display_object/glide.rs
+new file mode 100644
+index 000000000..cc78532cb
+--- /dev/null
++++ b/core/src/display_object/glide.rs
+@@ -0,0 +1,227 @@
++//! Smooth motion between the steps of a movie.
++//!
++//! A movie moves its objects once per frame, and often only every few frames, while the screen can
++//! show many more pictures than that. With this, pictures in between show objects on their way from
++//! their last place to the present one. It is only for the eye: what a script or a click finds is
++//! always the true place, and nothing here changes that.
++//!
++//! The camera is an exception. It would lag behind the finger like this, so it is shown on
++//! its way to the next place instead. This expects it to go a fifth of the remaining way with
++//! each frame, as is common, so that every move is 4/5 of the one before.
++
++use crate::string::{WStr, WString};
++use ruffle_render::matrix::Matrix;
++use std::cell::Cell;
++use swf::Twips;
++
++/// Anything that goes further at once was put there, and didn't move there.
++const LONGEST_MOVE: i64 = 40 * 20;
++const LONGEST_CAMERA_MOVE: i64 = 400 * 20;
++
++/// An object that wasn't shown for this many frames starts anew.
++const LONGEST_ABSENCE: u32 = 4;
++
++#[derive(Default)]
++pub struct GlideClock {
++    /// The names of the clips that are the camera.
++    camera: Vec<WString>,
++
++    /// The number of frames so far.
++    frame: u32,
++
++    /// How much of the time until the next frame is over, from 0 to 1.
++    part: f64,
++
++    /// How much of its remaining way the camera goes in that time.
++    camera_part: f64,
++
++    /// Whether some object is still on its way.
++    moving: Cell<bool>,
++}
++
++impl GlideClock {
++    pub fn new(camera: Vec<WString>) -> Self {
++        Self {
++            camera,
++            frame: LONGEST_ABSENCE + 1,
++            ..Default::default()
++        }
++    }
++
++    pub fn next_frame(&mut self) {
++        self.frame = self.frame.wrapping_add(1);
++    }
++
++    /// Call this before a picture.
++    pub fn start(&mut self, part: f64) {
++        self.part = part.clamp(0.0, 1.0);
++        self.camera_part = 1.0 - 0.8_f64.powf(self.part);
++        self.moving.set(false);
++    }
++
++    /// Whether some object was on its way since the last call.
++    pub fn take_moving(&self) -> bool {
++        self.moving.take()
++    }
++
++    pub fn set_moving(&self) {
++        self.moving.set(true);
++    }
++
++    /// Whether the last picture is out of date by the next refresh of the screen.
++    pub fn is_moving(&self) -> bool {
++        self.moving.get()
++    }
++}
++
++/// What an object needs to remember for this.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Glide {
++    x: Twips,
++    y: Twips,
++    /// The last move.
++    dx: Twips,
++    dy: Twips,
++    scale: f32,
++    d_scale: f32,
++    /// The frame of the last move.
++    moved: u32,
++    /// The last frame in which this was shown.
++    shown: u32,
++    /// How many frames there are from one move to the next.
++    every: u8,
++    is_camera: bool,
++}
++
++impl Glide {
++    /// Changes the matrix to what should be shown.
++    pub fn apply(&mut self, matrix: &mut Matrix, name: Option<&WStr>, clock: &GlideClock) {
++        let frame = clock.frame;
++        let (x, y) = (matrix.tx, matrix.ty);
++
++        if self.every == 0 || frame.wrapping_sub(self.shown) > LONGEST_ABSENCE {
++            *self = Self {
++                x,
++                y,
++                scale: matrix.a,
++                moved: frame,
++                shown: frame,
++                every: 2,
++                is_camera: name.is_some_and(|name| clock.camera.iter().any(|c| **c == *name)),
++                ..Default::default()
++            };
++            return;
++        }
++        self.shown = frame;
++
++        if x != self.x || y != self.y || (self.is_camera && matrix.a != self.scale) {
++            let since = frame.wrapping_sub(self.moved);
++            // After a rest there is no telling, so it stays as it was.
++            if since <= LONGEST_ABSENCE {
++                self.every = since.max(1) as u8;
++            }
++            self.moved = frame;
++            let far = |d: Twips| i64::from(d.get());
++            let (dx, dy) = (far(x) - far(self.x), far(y) - far(self.y));
++            let longest = if self.is_camera {
++                LONGEST_CAMERA_MOVE
++            } else {
++                LONGEST_MOVE
++            };
++            let is_move = dx.abs() <= longest
++                && dy.abs() <= longest
++                && dx * dx + dy * dy <= longest * longest;
++            (self.dx, self.dy, self.d_scale) = if is_move {
++                (x - self.x, y - self.y, matrix.a - self.scale)
++            } else {
++                Default::default()
++            };
++            (self.x, self.y, self.scale) = (x, y, matrix.a);
++        }
++
++        let since = frame.wrapping_sub(self.moved);
++        let moved_by = |d: Twips, part: f64| Twips::new((f64::from(d.get()) * part).round() as i32);
++        if self.is_camera {
++            // It has stopped if it didn't move in this frame.
++            if since == 0 {
++                let part = 4.0 * clock.camera_part;
++                matrix.tx += moved_by(self.dx, part);
++                matrix.ty += moved_by(self.dy, part);
++                if matrix.b == 0.0 && matrix.c == 0.0 && matrix.a == matrix.d {
++                    matrix.a += self.d_scale * part as f32;
++                    matrix.d = matrix.a;
++                }
++                clock.moving.set(true);
++            }
++        } else if self.dx != Twips::ZERO || self.dy != Twips::ZERO {
++            let left = 1.0 - (f64::from(since) + clock.part) / f64::from(self.every);
++            if left > 0.0 {
++                matrix.tx -= moved_by(self.dx, left);
++                matrix.ty -= moved_by(self.dy, left);
++                clock.moving.set(true);
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn show(glide: &mut Glide, clock: &GlideClock, x: i32, name: Option<&WStr>) -> i32 {
++        let mut matrix = Matrix {
++            tx: Twips::new(x),
++            ..Matrix::IDENTITY
++        };
++        glide.apply(&mut matrix, name, clock);
++        matrix.tx.get()
++    }
++
++    #[test]
++    fn moves_evenly() {
++        let mut clock = GlideClock::new(vec![]);
++        let mut glide = Glide::default();
++        let mut seen = vec![];
++        // Moves by 100 on every second frame, shown twice per frame.
++        for frame in 0..8 {
++            for part in [0.0, 0.5] {
++                clock.start(part);
++                seen.push(show(&mut glide, &clock, frame / 2 * 100, None));
++            }
++            clock.next_frame();
++        }
++        assert_eq!(seen[4..], [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275]);
++        clock.start(0.0);
++        clock.next_frame();
++        clock.next_frame();
++        assert_eq!(show(&mut glide, &clock, 300, None), 300);
++        assert!(!clock.is_moving());
++    }
++
++    #[test]
++    fn jumps() {
++        let mut clock = GlideClock::new(vec![]);
++        let mut glide = Glide::default();
++        clock.start(0.0);
++        show(&mut glide, &clock, 0, None);
++        clock.next_frame();
++        assert_eq!(show(&mut glide, &clock, 5000, None), 5000);
++    }
++
++    #[test]
++    fn camera_goes_ahead() {
++        let name = WStr::from_units(b"map");
++        let mut clock = GlideClock::new(vec![name.to_owned()]);
++        let mut glide = Glide::default();
++        clock.start(0.0);
++        show(&mut glide, &clock, 0, Some(name));
++        clock.next_frame();
++        // A fifth of the way to 1000, then to 360.
++        assert_eq!(show(&mut glide, &clock, 200, Some(name)), 200);
++        clock.start(1.0);
++        assert_eq!(show(&mut glide, &clock, 200, Some(name)), 360);
++        clock.next_frame();
++        clock.start(0.0);
++        assert_eq!(show(&mut glide, &clock, 360, Some(name)), 360);
++    }
++}
 diff --git a/core/src/display_object/graphic.rs b/core/src/display_object/graphic.rs
-index b78f71bc6..a3b4a91f0 100644
+index b78f71bc6..efe203af4 100644
 --- a/core/src/display_object/graphic.rs
 +++ b/core/src/display_object/graphic.rs
+@@ -4,7 +4,7 @@ use crate::avm2::{
+     StageObject as Avm2StageObject,
+ };
+ use crate::context::{RenderContext, UpdateContext};
+-use crate::display_object::{BoundsMode, DisplayObjectBase};
++use crate::display_object::{BoundsMode, DisplayObjectBase, view_area};
+ use crate::drawing::Drawing;
+ use crate::library::MovieLibrarySource;
+ use crate::prelude::*;
 @@ -63,6 +63,7 @@ impl<'gc> Graphic<'gc> {
                      .renderer
                      .register_shape((&swf_shape).into(), &MovieLibrarySource { library }),
@@ -2294,6 +3750,17 @@ index b78f71bc6..a3b4a91f0 100644
      pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
          self.0.drawing.get_or_init(Default::default).borrow_mut()
      }
+@@ -246,8 +263,8 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
+     fn render_self(self, context: &mut RenderContext) {
+         if !context.is_offscreen
+             && !self
+-                .world_bounds(BoundsMode::Engine)
+-                .intersects(&context.stage.view_bounds())
++                .bounds_with_transform(&context.transform_stack.transform().matrix, BoundsMode::Engine)
++                .intersects(&view_area(context, Twips::from_pixels_i32(2)))
+         {
+             // Off-screen; culled
+             return;
 @@ -260,10 +277,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
  
              // Calculate the current scale from the transform, to determine if
@@ -2370,7 +3837,7 @@ index 1cd38a85d..f15091c24 100644
          } else {
              self.as_displayobject().set_avm1_property(
 diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
-index dec6b81b3..3f0786de6 100644
+index dec6b81b3..f93b6a2a6 100644
 --- a/core/src/display_object/movie_clip.rs
 +++ b/core/src/display_object/movie_clip.rs
 @@ -1,8 +1,10 @@
@@ -2384,25 +3851,47 @@ index dec6b81b3..3f0786de6 100644
  use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
  use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
  use crate::avm2::Activation as Avm2Activation;
-@@ -220,6 +222,9 @@ pub struct MovieClipData<'gc> {
+@@ -57,6 +59,7 @@ use swf::extensions::ReadSwfExt;
+ use swf::{ClipEventFlag, DefineBitsLossless, FrameLabelData, TagCode, UTF_8};
+ 
+ use super::BitmapClass;
++use super::quiet;
+ use super::interactive::Avm2MousePick;
+ 
+ type FrameNumber = u16;
+@@ -220,6 +223,12 @@ pub struct MovieClipData<'gc> {
  
      /// Show a hand cursor when the clip is in button mode.
      avm2_use_hand_cursor: Cell<bool>,
 +
 +    /// The last path made for an AVM1 reference to this clip.
 +    avm1_path: Lock<Option<CachedMovieClipPath<'gc>>>,
++
++    /// The answer of `is_quiet` in the lowest bit, below the round it is from.
++    quiet: Cell<u32>,
  }
  
  #[derive(Clone, Collect)]
-@@ -246,6 +251,7 @@ impl<'gc> MovieClipData<'gc> {
+@@ -246,8 +255,10 @@ impl<'gc> MovieClipData<'gc> {
              audio_stream: Cell::new(None),
              object1: Lock::new(None),
              object2: Lock::new(None),
 +            avm1_path: Lock::new(None),
              clip_event_handlers: OnceCell::new(),
              clip_event_flags: Cell::new(ClipEventFlag::empty()),
++            quiet: Cell::new(0),
              flags: Cell::new(MovieClipFlags::empty()),
-@@ -448,7 +454,7 @@ impl<'gc> MovieClip<'gc> {
+             drawing: OnceCell::new(),
+             avm2_enabled: Cell::new(true),
+@@ -388,6 +399,7 @@ impl<'gc> MovieClip<'gc> {
+         write.base.base.set_is_root(is_root);
+ 
+         unlock!(write, MovieClipData, cell).borrow_mut().container = ChildContainer::new(&movie);
++        self.forget_quiet();
+ 
+         unlock!(write, MovieClipData, shared).set(Gc::new(
+             context.gc(),
+@@ -448,7 +460,7 @@ impl<'gc> MovieClip<'gc> {
  
      /// Execute all other timeline actions on this object.
      pub fn run_frame_avm1(self, context: &mut UpdateContext<'gc>) {
@@ -2411,7 +3900,7 @@ index dec6b81b3..3f0786de6 100644
              // Run my load/enterFrame clip event.
              let is_load_frame = !self.0.contains_flag(MovieClipFlags::INITIALIZED);
              if is_load_frame {
-@@ -938,7 +944,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -938,7 +950,7 @@ impl<'gc> MovieClip<'gc> {
      ///
      /// In AVM1, no-op gotos have no effects, so this does nothing.
      fn no_op_goto(self, context: &mut UpdateContext<'gc>) {
@@ -2420,7 +3909,7 @@ index dec6b81b3..3f0786de6 100644
              // Despite not running, the goto still overwrites the currently enqueued frame.
              self.0.queued_goto_frame.set(None);
              // Pretend we actually did a goto, but don't do anything.
-@@ -1214,7 +1220,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -1214,7 +1226,7 @@ impl<'gc> MovieClip<'gc> {
      ) -> Option<FrameNumber> {
          // In AVM1, frame labels are case insensitive (ASCII).
          // They are case sensitive in AVM2.
@@ -2429,7 +3918,15 @@ index dec6b81b3..3f0786de6 100644
              self.0
                  .shared_cell()
                  .frame_labels_map
-@@ -1786,7 +1792,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -1296,6 +1308,7 @@ impl<'gc> MovieClip<'gc> {
+ 
+         self.0.clip_event_handlers.get_or_init(|| event_handlers);
+         self.0.clip_event_flags.set(all_event_flags);
++        self.forget_quiet();
+     }
+ 
+     /// Returns an iterator of AVM1 `DoAction` blocks on the given frame number.
+@@ -1786,7 +1799,7 @@ impl<'gc> MovieClip<'gc> {
                                  params: &GotoPlaceObject<'_>| {
              use swf::PlaceObjectAction;
              let child_entry = clip.child_by_depth(params.depth());
@@ -2438,7 +3935,7 @@ index dec6b81b3..3f0786de6 100644
                  // Looping gotos do not run their PlaceObject commands at goto
                  // time. They are instead held to frameConstructed like normal
                  // playback.
-@@ -1869,7 +1875,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -1869,7 +1882,7 @@ impl<'gc> MovieClip<'gc> {
                  context,
                  false,
                  frame != frame_before_rewind,
@@ -2447,7 +3944,7 @@ index dec6b81b3..3f0786de6 100644
              );
          } else {
              self.0.current_frame.set(clamped_frame);
-@@ -1903,7 +1909,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -1903,7 +1916,7 @@ impl<'gc> MovieClip<'gc> {
          // TODO [KJ] This logic is not 100% tested. It's possible it's a bit
          //    different in reality, but the spirit is there :)
  
@@ -2456,7 +3953,7 @@ index dec6b81b3..3f0786de6 100644
              old_object.place_frame() > frame || old_object.placed_by_avm2_script()
          } else {
              old_object.depth() < AVM_DEPTH_BIAS
-@@ -1918,7 +1924,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -1918,7 +1931,7 @@ impl<'gc> MovieClip<'gc> {
  
          let new_params = &final_placement.place_object;
  
@@ -2465,7 +3962,23 @@ index dec6b81b3..3f0786de6 100644
              && old_object.placed_by_avm1_script()
              && old_object.depth() < AVM_DEPTH_BIAS
          {
-@@ -2235,7 +2241,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -2003,6 +2016,7 @@ impl<'gc> MovieClip<'gc> {
+                     );
+                     let write = Gc::write(activation.gc(), self.0);
+                     unlock!(write, MovieClipData, object1).set(Some(object));
++                    self.forget_quiet();
+ 
+                     if run_frame {
+                         self.run_frame_avm1(activation.context);
+@@ -2034,6 +2048,7 @@ impl<'gc> MovieClip<'gc> {
+             );
+             let write = Gc::write(context.gc(), self.0);
+             unlock!(write, MovieClipData, object1).set(Some(object));
++            self.forget_quiet();
+ 
+             if run_frame {
+                 self.run_frame_avm1(context);
+@@ -2235,7 +2250,7 @@ impl<'gc> MovieClip<'gc> {
      }
  
      fn enabled(self, context: &mut UpdateContext<'gc>) -> bool {
@@ -2474,7 +3987,7 @@ index dec6b81b3..3f0786de6 100644
              self.get_avm1_boolean_property(istr!(context, "enabled"), context, |_| true)
          } else {
              self.avm2_enabled()
-@@ -2251,7 +2257,7 @@ impl<'gc> MovieClip<'gc> {
+@@ -2251,7 +2266,7 @@ impl<'gc> MovieClip<'gc> {
      }
  
      fn use_hand_cursor(self, context: &mut UpdateContext<'gc>) -> bool {
@@ -2483,7 +3996,15 @@ index dec6b81b3..3f0786de6 100644
              self.get_avm1_boolean_property(istr!(context, "useHandCursor"), context, |_| true)
          } else {
              self.avm2_use_hand_cursor()
-@@ -2296,6 +2302,18 @@ impl<'gc> MovieClip<'gc> {
+@@ -2284,6 +2299,7 @@ impl<'gc> MovieClip<'gc> {
+ 
+     pub fn set_forced_button_mode(self, button_mode: bool) {
+         self.0.button_mode.set(button_mode);
++        self.forget_quiet();
+     }
+ 
+     pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
+@@ -2296,6 +2312,18 @@ impl<'gc> MovieClip<'gc> {
          self.0.drawing.get().map(|d| d.borrow())
      }
  
@@ -2502,7 +4023,7 @@ index dec6b81b3..3f0786de6 100644
      pub fn is_button_mode(self, context: &mut UpdateContext<'gc>) -> bool {
          if self.forced_button_mode()
              || self
-@@ -2308,19 +2326,36 @@ impl<'gc> MovieClip<'gc> {
+@@ -2308,24 +2336,107 @@ impl<'gc> MovieClip<'gc> {
          } else if self.avm1_parent().is_none() {
              false
          } else if let Some(object) = self.0.object1.get() {
@@ -2547,7 +4068,78 @@ index dec6b81b3..3f0786de6 100644
          } else {
              false
          }
-@@ -2553,7 +2588,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+     }
+ 
++    /// Whether nothing in this clip, itself included, can react to the mouse: there is nothing but
++    /// drawings, and clips without a handler for a button event or for `onMouseMove`. Something
++    /// that isn't quiet doesn't have to react either.
++    fn is_quiet(self, context: &mut UpdateContext<'gc>) -> bool {
++        let known = self.0.quiet.get();
++        let round = quiet::round();
++        if known >> 1 == round {
++            return known & 1 != 0;
++        }
++
++        let quiet = self.find_quiet(context);
++        self.0.quiet.set((round << 1) | u32::from(quiet));
++        quiet
++    }
++
++    fn find_quiet(self, context: &mut UpdateContext<'gc>) -> bool {
++        if self.is_from_avm2_movie()
++            || self.forced_button_mode()
++            || !self.0.clip_event_flags.get().is_empty()
++            || !self.clip_actions().is_empty()
++            || quiet::has_child_named_like_handler()
++        {
++            return false;
++        }
++
++        if let Some(object) = self.0.object1.get() {
++            let proto_name = istr!(context, "__proto__");
++            let button = [
++                istr!(context, "onDragOver"),
++                istr!(context, "onDragOut"),
++                istr!(context, "onPress"),
++                istr!(context, "onRelease"),
++                istr!(context, "onReleaseOutside"),
++                istr!(context, "onRollOut"),
++                istr!(context, "onRollOver"),
++            ];
++            let mouse_move = [istr!(context, "onMouseMove")];
++            for (group, names) in [
++                (HandlerGroup::Button, &button[..]),
++                (HandlerGroup::MouseMove, &mouse_move[..]),
++            ] {
++                if object.has_handler(group, names, proto_name, false) != Some(false) {
++                    return false;
++                }
++            }
++        }
++
++        // The parents must not know more than their children: `forget_quiet` relies on it.
++        self.iter_render_list().all(|child| match child {
++            DisplayObject::MovieClip(clip) => clip.is_quiet(context),
++            child => child.as_interactive().is_none(),
++        })
++    }
++
++    /// Call this after a change that can make this clip react to the mouse.
++    fn forget_quiet(self) {
++        let mut clip = Some(self);
++        // A clip was only found to be quiet after all clips in it were, so nothing above one that
++        // doesn't know has to be told.
++        while let Some(this) = clip
++            && this.0.quiet.replace(0) != 0
++        {
++            clip = this.parent().and_then(|parent| parent.as_movie_clip());
++        }
++    }
++
+     /// Remove all tags matching the given filter off the internal tag queue.
+     fn unqueue_filtered(
+         self,
+@@ -2553,7 +2664,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
              return;
          }
  
@@ -2556,7 +4148,7 @@ index dec6b81b3..3f0786de6 100644
              let is_playing = self.playing();
  
              if is_playing {
-@@ -2584,7 +2619,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+@@ -2584,7 +2695,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
      fn construct_frame(self, context: &mut UpdateContext<'gc>) {
          // AVM1 code expects to execute in line with timeline instructions, so
          // it's exempted from frame construction.
@@ -2565,7 +4157,7 @@ index dec6b81b3..3f0786de6 100644
              && (self.frames_loaded() >= 1 || self.header_frames() == 0)
          {
              let is_load_frame = !self.0.initialized();
-@@ -2747,7 +2782,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+@@ -2747,7 +2858,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
  
          self.set_default_instance_name(context);
  
@@ -2574,7 +4166,7 @@ index dec6b81b3..3f0786de6 100644
              context.avm1.add_to_exec_list(context.gc(), self);
  
              self.construct_as_avm1_object(context, init_object, instantiated_by, run_frame);
-@@ -2794,7 +2829,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
+@@ -2794,7 +2905,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
      }
  
      fn on_parent_removed(self, context: &mut UpdateContext<'gc>) {
@@ -2583,7 +4175,26 @@ index dec6b81b3..3f0786de6 100644
              context.orphan_manager.add_orphan_obj(self.into())
          }
      }
-@@ -2958,6 +2993,15 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -2865,6 +2976,7 @@ impl<'gc> TDisplayObjectContainer<'gc> for MovieClip<'gc> {
+     }
+ 
+     fn raw_container_mut(&self, mc: &Mutation<'gc>) -> RefMut<'_, ChildContainer<'gc>> {
++        self.forget_quiet();
+         let write = unlock!(Gc::write(mc, self.0), MovieClipData, cell);
+         RefMut::map(write.borrow_mut(), |r| &mut r.container)
+     }
+@@ -2888,6 +3000,10 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+         context: &mut UpdateContext<'gc>,
+         event: ClipEvent,
+     ) -> ClipEventResult {
++        if event == ClipEvent::MouseMove && self.is_quiet(context) {
++            return ClipEventResult::NotHandled;
++        }
++
+         if event.is_button_event() {
+             if !self.visible() && !matches!(event, ClipEvent::ReleaseOutside) {
+                 return ClipEventResult::NotHandled;
+@@ -2958,6 +3074,15 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              // (e.g., clip.onEnterFrame = foo).
              if self.should_fire_event_handlers(context, event)
                  && let Some(name) = event.method_name(&context.strings)
@@ -2599,12 +4210,16 @@ index dec6b81b3..3f0786de6 100644
              {
                  context.action_queue.queue_action(
                      self.into(),
-@@ -2981,13 +3025,12 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -2981,13 +3106,16 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
          require_button_mode: bool,
      ) -> Option<InteractiveObject<'gc>> {
          // Don't do anything if run in an AVM2 context.
 -        if self.movie().is_action_script_3() {
 +        if self.is_from_avm2_movie() {
++            return None;
++        }
++
++        if require_button_mode && self.is_quiet(context) {
              return None;
          }
  
@@ -2614,7 +4229,7 @@ index dec6b81b3..3f0786de6 100644
  
              if let Some(masker) = self.masker() {
                  // FIXME - should this really use `SKIP_INVISIBLE`? Avm2 doesn't.
-@@ -3001,16 +3044,22 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3001,16 +3129,22 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              // true.
              // InteractiveObject.mouseEnabled:
              // "Any children of this instance on the display list are not affected."
@@ -2644,7 +4259,7 @@ index dec6b81b3..3f0786de6 100644
                      }
                  }
              }
-@@ -3028,6 +3077,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3028,6 +3162,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                  if child.clip_depth() > 0 {
                      if result.is_some() && child.clip_depth() >= hit_depth {
                          if child.hit_test_shape(context, point, HitTestOptions::MOUSE_PICK) {
@@ -2652,7 +4267,7 @@ index dec6b81b3..3f0786de6 100644
                              return result;
                          } else {
                              result = None;
-@@ -3035,7 +3085,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3035,7 +3170,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                      }
                  } else if result.is_none() {
                      if let Some(child) = child.as_interactive() {
@@ -2661,7 +4276,7 @@ index dec6b81b3..3f0786de6 100644
                              child.mouse_pick_avm1(context, point, require_button_mode)
                          } else {
                              let avm2_result =
-@@ -3060,6 +3110,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3060,6 +3195,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              }
  
              if result.is_some() {
@@ -2669,7 +4284,7 @@ index dec6b81b3..3f0786de6 100644
                  return result;
              }
  
-@@ -3067,6 +3118,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3067,6 +3203,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              if self.mouse_enabled()
                  && check_non_interactive
                  && let Some(drawing) = self.drawing()
@@ -2677,7 +4292,7 @@ index dec6b81b3..3f0786de6 100644
                  && drawing.hit_test(local_matrix * point, &local_matrix)
              {
                  return Some(this);
-@@ -3083,7 +3135,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3083,7 +3220,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
          require_button_mode: bool,
      ) -> Avm2MousePick<'gc> {
          // Don't do anything if run in an AVM1 context.
@@ -2686,7 +4301,7 @@ index dec6b81b3..3f0786de6 100644
              return Avm2MousePick::Miss;
          }
  
-@@ -3145,7 +3197,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3145,7 +3282,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                  }
  
                  let mut res = if let Some(child) = child.as_interactive() {
@@ -2695,7 +4310,7 @@ index dec6b81b3..3f0786de6 100644
                          child.mouse_pick_avm2(context, point, require_button_mode)
                      } else {
                          let avm1_result =
-@@ -3270,7 +3322,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+@@ -3270,7 +3407,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
              return true;
          }
  
@@ -2704,6 +4319,103 @@ index dec6b81b3..3f0786de6 100644
          if is_avm1 && self.tab_index().is_some() {
              return true;
          }
+diff --git a/core/src/display_object/quiet.rs b/core/src/display_object/quiet.rs
+new file mode 100644
+index 000000000..464909c42
+--- /dev/null
++++ b/core/src/display_object/quiet.rs
+@@ -0,0 +1,91 @@
++//! Decides when it has to be found out again which clips can react to the mouse.
++//!
++//! Every mouse move visits each clip twice, once to tell it and once to find what is under the
++//! cursor. Most clips are parts of a drawing, with nothing in them that could ever react, so each
++//! clip remembers whether that is so for it and everything inside it. What a clip remembers is
++//! dropped, along with its parents' (`MovieClip::forget_quiet`), when it changes. A handler can
++//! also be added to a class, which may be that of any clip. Then everything is dropped, by
++//! starting a new round here.
++
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++
++static ROUND: AtomicU32 = AtomicU32::new(1);
++static CHILD_IS_HANDLER: AtomicBool = AtomicBool::new(false);
++
++/// The same as `name_hash`, for names without any special characters.
++const fn hash(name: &str) -> u64 {
++    let name = name.as_bytes();
++    let mut hash = 0xcbf2_9ce4_8422_2325;
++    let mut i = 0;
++    while i < name.len() {
++        hash = (hash ^ name[i].to_ascii_lowercase() as u64).wrapping_mul(0x0100_0000_01b3);
++        i += 1;
++    }
++    hash
++}
++
++const PROTO: u64 = hash("__proto__");
++
++const HANDLERS: [u64; 8] = [
++    hash("onDragOver"),
++    hash("onDragOut"),
++    hash("onPress"),
++    hash("onRelease"),
++    hash("onReleaseOutside"),
++    hash("onRollOut"),
++    hash("onRollOver"),
++    hash("onMouseMove"),
++];
++
++#[inline]
++pub fn round() -> u32 {
++    ROUND.load(Ordering::Relaxed)
++}
++
++fn new_round() {
++    // Leaves room for the answer, see `MovieClip::is_quiet`. Zero is for not knowing.
++    let next = (round() + 1) & (u32::MAX >> 1);
++    ROUND.store(next.max(1), Ordering::Relaxed);
++}
++
++/// Call this when an object gets a property that it didn't have. `known` says that it was looked
++/// at before.
++#[inline]
++pub fn property_added(name_hash: u64, known: bool) {
++    if HANDLERS.contains(&name_hash) || (known && name_hash == PROTO) {
++        new_round();
++    }
++}
++
++/// Call this when a property may be about to change.
++#[inline]
++pub fn property_changes(name_hash: u64) {
++    if name_hash == PROTO {
++        new_round();
++    }
++}
++
++/// A child counts as a property of its parent.
++pub fn child_named(name_hash: u64) {
++    if HANDLERS.contains(&name_hash) {
++        CHILD_IS_HANDLER.store(true, Ordering::Relaxed);
++        new_round();
++    }
++}
++
++pub fn has_child_named_like_handler() -> bool {
++    CHILD_IS_HANDLER.load(Ordering::Relaxed)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::string::{WStr, name_hash};
++
++    #[test]
++    fn same_hash() {
++        for name in ["__proto__", "onMouseMove", "ONPRESS", ""] {
++            assert_eq!(hash(name), name_hash(WStr::from_units(name.as_bytes())));
++        }
++    }
++}
 diff --git a/core/src/drawing.rs b/core/src/drawing.rs
 index f3dc5bd0f..b31001629 100644
 --- a/core/src/drawing.rs
@@ -2763,10 +4475,43 @@ index f3dc5bd0f..b31001629 100644
          if include_strokes {
              self.shape_bounds
 diff --git a/core/src/player.rs b/core/src/player.rs
-index b69511750..506190cc3 100644
+index b69511750..b595c3f34 100644
 --- a/core/src/player.rs
 +++ b/core/src/player.rs
-@@ -346,6 +346,9 @@ pub struct Player {
+@@ -1,3 +1,4 @@
++use crate::display_object::glide::GlideClock;
+ use crate::DEFAULT_PLAYER_VERSION;
+ use crate::avm_rng::AvmRng;
+ use crate::avm1::Attribute;
+@@ -283,6 +284,10 @@ enum RunState {
+     Stepping,
+ }
+ 
++/// The breaks that smooth motion takes on a slow device, in milliseconds.
++const SHORTEST_GLIDE_BREAK: f64 = 3000.0;
++const LONGEST_GLIDE_BREAK: f64 = 48000.0;
++
+ pub struct Player {
+     /// The version of the player we're emulating.
+     ///
+@@ -336,6 +341,16 @@ pub struct Player {
+     /// This is how we support custom SWF framerates
+     /// and compensate for small lags by "catching up" (up to MAX_FRAMES_PER_TICK).
+     frame_accumulator: FloatDuration,
++
++    /// For smooth motion between frames, if that is on.
++    glide: Option<GlideClock>,
++
++    /// The average time between two calls of `tick` in milliseconds.
++    tick_interval: f64,
++
++    /// How long smooth motion still takes a break, and how long its next one is, in milliseconds.
++    glide_break: f64,
++    next_glide_break: f64,
+     recent_run_frame_timings: VecDeque<f64>,
+ 
+     /// Faked time passage for fooling hand-written busy-loop FPS limiters.
+@@ -346,6 +361,9 @@ pub struct Player {
      mouse_in_stage: bool,
      mouse_position: Point<Twips>,
  
@@ -2776,7 +4521,60 @@ index b69511750..506190cc3 100644
      /// The current mouse cursor icon.
      mouse_cursor: MouseCursor,
      mouse_cursor_needs_check: bool,
-@@ -1012,6 +1015,26 @@ impl Player {
+@@ -526,6 +544,7 @@ impl Player {
+ 
+         self.frame_accumulator += dt;
+         let frame_duration = self.frame_duration();
++        self.check_glide(dt.as_millis(), frame_duration.as_millis());
+ 
+         let max_frames_per_tick = self.max_frames_per_tick();
+         let mut frame = 0;
+@@ -587,6 +606,34 @@ impl Player {
+         self.audio.tick();
+     }
+ 
++    /// Turns smooth motion between frames on or off. The clips with one of the names in `camera`,
++    /// which has commas between them, are shown ahead of time rather than late.
++    pub fn set_smooth_motion(&mut self, camera: Option<&str>) {
++        self.glide = camera.map(|names| {
++            let names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
++            GlideClock::new(names.map(crate::string::WString::from_utf8).collect())
++        });
++    }
++
++    /// If a device can't draw clearly faster than the movie runs, more pictures would only slow it
++    /// down. Smooth motion takes a break then.
++    fn check_glide(&mut self, dt: f64, frame_duration: f64) {
++        if self.glide.is_none() {
++            return;
++        }
++        self.tick_interval += (dt.min(2.0 * frame_duration) - self.tick_interval) * 0.04;
++        if self.glide_break > 0.0 {
++            self.glide_break -= dt;
++        } else if self.tick_interval > 0.88 * frame_duration {
++            self.glide_break = self.next_glide_break;
++            self.next_glide_break = (self.next_glide_break * 2.0).min(LONGEST_GLIDE_BREAK);
++            self.tick_interval = 0.0;
++        } else {
++            // It did well for this long, so the next break can be shorter again.
++            self.next_glide_break = (self.next_glide_break - dt * 0.2).max(SHORTEST_GLIDE_BREAK);
++        }
++    }
++
+     pub fn time_til_next_timer(&self) -> Option<f64> {
+         self.time_til_next_timer
+     }
+@@ -918,6 +965,9 @@ impl Player {
+ 
+     pub fn needs_render(&self) -> bool {
+         self.needs_render
++            || (self.is_playing()
++                && self.glide_break <= 0.0
++                && self.glide.as_ref().is_some_and(|clock| clock.is_moving()))
+     }
+ 
+     pub fn background_color(&mut self) -> Option<Color> {
+@@ -1012,6 +1062,26 @@ impl Player {
      /// Handle an event sent into the player from the external windowing system
      /// or an HTML element.
      pub fn handle_event(&mut self, event: PlayerEvent) -> bool {
@@ -2803,7 +4601,7 @@ index b69511750..506190cc3 100644
          match event {
              PlayerEvent::FocusGained | PlayerEvent::FocusLost => self.handle_focus_event(event),
              PlayerEvent::KeyDown { .. }
-@@ -1029,6 +1052,18 @@ impl Player {
+@@ -1029,6 +1099,18 @@ impl Player {
          }
      }
  
@@ -2822,7 +4620,7 @@ index b69511750..506190cc3 100644
      fn handle_focus_event(&mut self, event: PlayerEvent) -> bool {
          if let PlayerEvent::FocusLost = event {
              self.mutate_with_update_context(|context| {
-@@ -1539,7 +1574,17 @@ impl Player {
+@@ -1539,7 +1621,17 @@ impl Player {
                  && changed_mouse_buttons.is_empty()
                  && context.mouse_data.hovered.is_some();
  
@@ -2841,7 +4639,7 @@ index b69511750..506190cc3 100644
                  run_mouse_pick(context, true)
              } else {
                  None
-@@ -2001,6 +2046,8 @@ impl Player {
+@@ -2001,6 +2093,8 @@ impl Player {
  
      #[instrument(level = "debug", skip_all)]
      pub fn run_frame(&mut self) {
@@ -2850,7 +4648,41 @@ index b69511750..506190cc3 100644
          let frame_time = self.frame_time(750_000_000.0);
          let frame_time = Duration::from_nanos(frame_time as u64);
          let (mut execution_limit, may_execute_while_streaming) = match self.load_behavior {
-@@ -2154,7 +2201,7 @@ impl Player {
+@@ -2035,6 +2129,9 @@ impl Player {
+         });
+ 
+         self.needs_render = true;
++        if let Some(clock) = &mut self.glide {
++            clock.next_frame();
++        }
+     }
+ 
+     #[instrument(level = "debug", skip_all)]
+@@ -2048,6 +2145,11 @@ impl Player {
+             });
+         }
+ 
++        let part = self.frame_accumulator.as_millis() / self.frame_duration().as_millis();
++        if let Some(clock) = &mut self.glide {
++            clock.start(part);
++        }
++
+         let mut background_color = Color::WHITE;
+ 
+         let (cache_draws, commands) = self.enter_arena_mut(|gc_context, gc_root, this| {
+@@ -2064,6 +2166,11 @@ impl Player {
+                 is_offscreen: false,
+                 use_bitmap_cache: true,
+                 stage,
++                glide: if this.glide_break <= 0.0 {
++                    this.glide.as_ref()
++                } else {
++                    None
++                },
+             };
+ 
+             stage.render_viewport(&mut render_context);
+@@ -2154,7 +2261,7 @@ impl Player {
          while let Some(action) = context.action_queue.pop_action() {
              // We don't run frame actions if the clip was removed (or scheduled to be removed) after it queued the action.
              if !action.is_unload
@@ -2859,7 +4691,18 @@ index b69511750..506190cc3 100644
                      && (action.clip.avm1_removed() || action.clip.avm1_pending_removal()))
              {
                  continue;
-@@ -3024,6 +3071,7 @@ impl PlayerBuilder {
+@@ -3013,6 +3120,10 @@ impl PlayerBuilder {
+                 forced_frame_rate,
+                 frame_phase: Default::default(),
+                 frame_accumulator: FloatDuration::ZERO,
++                glide: None,
++                tick_interval: 0.0,
++                glide_break: 0.0,
++                next_glide_break: SHORTEST_GLIDE_BREAK,
+                 recent_run_frame_timings: VecDeque::with_capacity(10),
+                 start_time: Instant::now(),
+                 time_offset: 0,
+@@ -3024,6 +3135,7 @@ impl PlayerBuilder {
                  input: InputManager::new(self.gamepad_button_mapping),
                  mouse_in_stage: true,
                  mouse_position: Point::ZERO,
@@ -2947,17 +4790,17 @@ index c64e89ff0..e71ae8f25 100644
      }
 diff --git a/render/wgpu/src/batch.rs b/render/wgpu/src/batch.rs
 new file mode 100644
-index 000000000..44c1b3b45
+index 000000000..7b8db5088
 --- /dev/null
 +++ b/render/wgpu/src/batch.rs
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,275 @@
 +//! Merges small solid color draws that follow each other into one.
 +//!
 +//! Vector games draw hundreds of tiny shapes, and for those the draw call and everything it needs
 +//! costs far more than moving a few vertices into place here.
 +
 +use crate::{PosColorVertex, Transforms};
-+use std::ops::Range;
++use std::ops::{Range, RangeInclusive};
 +
 +/// Larger draws are left alone, as copying them every time would be a waste.
 +pub const MAX_DRAW_VERTICES: usize = 160;
@@ -3009,6 +4852,9 @@ index 000000000..44c1b3b45
 +    }
 +}
 +
++/// The distance in pixels that areas need between them.
++const MARGIN: f32 = 2.0;
++
 +/// An area of the picture in pixels.
 +#[derive(Clone, Copy, Debug)]
 +pub struct Area {
@@ -3049,7 +4895,6 @@ index 000000000..44c1b3b45
 +
 +    /// Whether these are so far apart that no pixel can have parts of both.
 +    fn is_apart(&self, other: &Self) -> bool {
-+        const MARGIN: f32 = 2.0;
 +        (0..2).any(|i| {
 +            self.max[i] + MARGIN < other.min[i] || other.max[i] + MARGIN < self.min[i]
 +        })
@@ -3067,21 +4912,91 @@ index 000000000..44c1b3b45
 +    after: Areas,
 +}
 +
-+#[derive(Default)]
 +struct Areas {
 +    all: Vec<Area>,
 +    union: Option<Area>,
++    /// The picture in cells, with a bit for each that has a part of an area. Most of the time this
++    /// is enough to know that there is nothing nearby.
++    cells: [u64; 64],
++}
++
++impl Default for Areas {
++    fn default() -> Self {
++        Self {
++            all: vec![],
++            union: None,
++            cells: [0; 64],
++        }
++    }
 +}
 +
 +impl Areas {
++    /// The rows and the bits in each of them that belong to an area. What is outside of the cells
++    /// counts for the ones at the edge.
++    fn cells(area: &Area, margin: f32) -> (RangeInclusive<usize>, u64) {
++        const SIZE: f32 = 40.0;
++        // This turns negative numbers into 0.
++        let cell = |x: f32| ((x / SIZE) as usize).min(63);
++        let first = area.min.map(|x| cell(x - margin));
++        let last = area.max.map(|x| cell(x + margin));
++        if first[0] > last[0] {
++            // There is nothing in it.
++            return (1..=0, 0);
++        }
++        let bits = (u64::MAX << first[0]) & (u64::MAX >> (63 - last[0]));
++        (first[1]..=last[1], bits)
++    }
++
 +    fn add(&mut self, area: Area) {
 +        self.all.push(area);
 +        self.union = Some(self.union.map_or(area, |union| union.union(area)));
++        let (rows, bits) = Self::cells(&area, 0.0);
++        for row in rows {
++            self.cells[row] |= bits;
++        }
 +    }
 +
 +    fn are_apart(&self, area: &Area) -> bool {
-+        self.union.is_none_or(|union| union.is_apart(area))
++        if self.union.is_none_or(|union| union.is_apart(area)) {
++            return true;
++        }
++        let (mut rows, bits) = Self::cells(area, MARGIN);
++        rows.all(|row| self.cells[row] & bits == 0)
 +            || self.all.iter().all(|other| other.is_apart(area))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn cells_agree_with_areas() {
++        let mut seed = 1u32;
++        let mut random = |max: f32| {
++            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
++            (seed >> 16) as f32 / 65536.0 * max
++        };
++        let mut apart = 0;
++        for _ in 0..200 {
++            let mut areas = Areas::default();
++            for _ in 0..40 {
++                let mut area = || {
++                    let min = [random(3000.0) - 200.0, random(3000.0) - 200.0];
++                    let size = [random(150.0), random(150.0)];
++                    Area {
++                        min,
++                        max: [min[0] + size[0], min[1] + size[1]],
++                    }
++                };
++                let asked = area();
++                let expected = areas.all.iter().all(|other| other.is_apart(&asked));
++                assert_eq!(areas.are_apart(&asked), expected);
++                apart += u32::from(expected);
++                areas.add(area());
++            }
++        }
++        assert!((1000..7900).contains(&apart), "{apart}");
 +    }
 +}
 +
@@ -3141,8 +5056,11 @@ index 000000000..44c1b3b45
 +            let [x, y] = vertex.position;
 +            PosColorVertex {
 +                position: [a * x + c * y + tx, b * x + d * y + ty],
++                // Unlike with `clamp`, the compiler can do all four at once.
 +                color: std::array::from_fn(|i| {
-+                    (vertex.color[i] * mult[i] + add[i]).clamp(0.0, 1.0)
++                    let color = vertex.color[i] * mult[i] + add[i];
++                    let color = if color < 0.0 { 0.0 } else { color };
++                    if color > 1.0 { 1.0 } else { color }
 +                }),
 +            }
 +        }));
@@ -4140,6 +6058,54 @@ index 40209f4a6..934ca04c3 100644
  pub mod read;
  pub mod types;
  pub mod write;
+diff --git a/web/packages/core/src/internal/builder.ts b/web/packages/core/src/internal/builder.ts
+index a1785f272..09c2d8e3b 100644
+--- a/web/packages/core/src/internal/builder.ts
++++ b/web/packages/core/src/internal/builder.ts
+@@ -85,6 +85,9 @@ export function configureBuilder(
+             parseDuration(config.maxExecutionDuration),
+         );
+     }
++    if (isExplicit(config.smoothMotion)) {
++        builder.setSmoothMotion(config.smoothMotion);
++    }
+     if (isExplicit(config.playerVersion)) {
+         builder.setPlayerVersion(config.playerVersion);
+     }
+diff --git a/web/packages/core/src/public/config/default.ts b/web/packages/core/src/public/config/default.ts
+index 5f739b740..1e37f0733 100644
+--- a/web/packages/core/src/public/config/default.ts
++++ b/web/packages/core/src/public/config/default.ts
+@@ -32,6 +32,7 @@ export const DEFAULT_CONFIG: Required<BaseLoadOptions> = {
+     preloader: true,
+     splashScreen: true,
+     maxExecutionDuration: 15,
++    smoothMotion: null,
+     base: null,
+     menu: true,
+     allowFullscreen: false,
+diff --git a/web/packages/core/src/public/config/load-options.ts b/web/packages/core/src/public/config/load-options.ts
+index 617d53c17..043f6cd1c 100644
+--- a/web/packages/core/src/public/config/load-options.ts
++++ b/web/packages/core/src/public/config/load-options.ts
+@@ -548,6 +548,17 @@ export interface BaseLoadOptions {
+      */
+     maxExecutionDuration?: Duration;
+ 
++    /**
++     * Shows objects on their way between the frames of the movie, as often
++     * as the screen refreshes. The value has the instance names of the
++     * clips that act as a camera, if any, separated by commas.
++     *
++     * This doesn't affect what the movie does, only how it looks.
++     *
++     * @default null
++     */
++    smoothMotion?: string | null;
++
+     /**
+      * Specifies the base directory or URL used to resolve all relative path statements in the SWF file.
+      * null means the current directory.
 diff --git a/web/packages/core/tools/build_wasm.ts b/web/packages/core/tools/build_wasm.ts
 index 5ccba923a..23bf9f63e 100644
 --- a/web/packages/core/tools/build_wasm.ts
@@ -4153,6 +6119,46 @@ index 5ccba923a..23bf9f63e 100644
      if (flags) {
          args = args.concat(flags);
      }
+diff --git a/web/src/builder.rs b/web/src/builder.rs
+index b1f2dc55a..6549f6481 100644
+--- a/web/src/builder.rs
++++ b/web/src/builder.rs
+@@ -52,6 +52,7 @@ pub struct RuffleInstanceBuilder {
+     pub(crate) wmode: Option<String>, // TODO: Enumify? `Player` is working in strings here too...
+     pub(crate) log_level: tracing::Level,
+     pub(crate) max_execution_duration: Duration,
++    pub(crate) smooth_motion: Option<String>,
+     pub(crate) player_version: Option<u8>,
+     pub(crate) preferred_renderer: Option<String>, // TODO: Enumify?
+     pub(crate) open_url_mode: OpenUrlMode,
+@@ -92,6 +93,7 @@ impl Default for RuffleInstanceBuilder {
+             wmode: None,
+             log_level: tracing::Level::ERROR,
+             max_execution_duration: Duration::from_secs_f64(15.0),
++            smooth_motion: None,
+             player_version: None,
+             preferred_renderer: None,
+             open_url_mode: OpenUrlMode::Allow,
+@@ -243,6 +245,11 @@ impl RuffleInstanceBuilder {
+         self.max_execution_duration = Duration::from_secs_f64(value);
+     }
+ 
++    #[wasm_bindgen(js_name = "setSmoothMotion")]
++    pub fn set_smooth_motion(&mut self, value: &str) {
++        self.smooth_motion = Some(value.to_string());
++    }
++
+     #[wasm_bindgen(js_name = "setPlayerVersion")]
+     pub fn set_player_version(&mut self, value: Option<u8>) {
+         self.player_version = value;
+@@ -728,6 +735,7 @@ impl RuffleInstanceBuilder {
+             core.set_volume(self.volume);
+             core.set_background_color(self.background_color);
+             core.set_show_menu(self.show_menu);
++            core.set_smooth_motion(self.smooth_motion.as_deref());
+             core.set_allow_fullscreen(self.allow_fullscreen);
+             core.set_window_mode(self.wmode.as_deref().unwrap_or("window"));
+ 
 diff --git a/wstr/src/utils.rs b/wstr/src/utils.rs
 index d8a8567b5..26ec8b1ed 100644
 --- a/wstr/src/utils.rs
