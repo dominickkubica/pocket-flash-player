@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Flash Player">
-<meta name="theme-color" content="#14181d">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#000000">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
@@ -17,23 +18,20 @@
 <body>
 <main id="home">
  <h1>Pocket Flash Player</h1>
- <p>Plays your own copies of two 2009 Flash games. The games are not included. Files you add stay on this device.</p>
+ <p class="sub">Your own copies, kept on this device. No games are included.</p>
+ <aside id="install" hidden><strong>Get full screen</strong><ol><li>Tap Share in Safari</li><li>Choose Add to Home Screen</li><li>Open it from the new icon, then add your zips there</li></ol></aside>
  <div id="games"></div>
  <label id="add" class="btn">Add game zips<input id="file" type="file" accept=".zip,application/zip" multiple></label>
+ <div id="opts"><span id="optL">Graphics</span><div role="group" aria-labelledby="optL"><button data-gfx="fast">Fastest</button><button data-gfx="balanced">Balanced</button><button data-gfx="sharp">Sharpest</button></div></div>
+ <div id="saves"><button id="copy">Copy progress</button><button id="paste">Paste progress</button></div>
  <p id="status" role="status"></p>
 </main>
 <section id="play" hidden>
- <div id="view"><div id="clip"><div id="mount"></div></div></div>
- <nav id="bar">
-  <button id="bExit">Exit</button>
-  <button id="bFit">Fit</button>
-  <button id="bIn" aria-label="Zoom in">+</button>
-  <button id="bOut" aria-label="Zoom out">&minus;</button>
-  <button id="bPan" aria-pressed="false">Move</button>
-  <button id="bTall" aria-pressed="false">Tall</button>
-  <button id="bKeys" aria-pressed="false">Keys</button>
- </nav>
- <div id="keys" hidden></div>
+ <div id="view"><div id="clip"><div id="mount"></div></div><div id="touch"></div><p id="loading">Loading…</p></div>
+ <div id="left" class="pad" aria-label="Build"></div>
+ <div id="right" class="pad" aria-label="Actions"></div>
+ <button id="dot" aria-label="Menu"><i></i></button>
+ <div id="sheet" hidden><div role="dialog" aria-label="Menu"><button id="mBack" class="go">Back to game</button><button id="mSize">Original shape and side buttons</button><button id="mTall">Show lower panel</button><button id="mExit">Quit to library</button></div></div>
 </section>
 <script src="app.js"></script>
 </body>
