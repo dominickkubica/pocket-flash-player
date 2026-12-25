@@ -11,8 +11,8 @@ let menuAt=-1e9,shopAt=-1e9;const inMenu=()=>performance.now()-menuAt<400;
 let building=false;
 const loadRuffle=()=>ruffle||(ruffle=new Promise((ok,no)=>{
  window.RufflePlayer=window.RufflePlayer||{};
- window.RufflePlayer.config={publicPath:new URL('ruffle/',location.href).href,polyfills:false,autoplay:'on',unmuteOverlay:'hidden',splashScreen:false,letterbox:'off',scale:'exactfit',forceScale:true,contextMenu:'off',upgradeToHttps:false,openUrlMode:'deny',warnOnUnsupportedContent:false,logLevel:'error'};
- const s=document.createElement('script');s.src='ruffle/ruffle.js';s.onload=()=>ok(window.RufflePlayer.newest());s.onerror=()=>{ruffle=null;no(Error('The Flash player did not load. Check your connection once, then try again.'))};document.head.append(s)}));
+ window.RufflePlayer.config={publicPath:new URL(ENGINE,location.href).href,polyfills:false,autoplay:'on',unmuteOverlay:'hidden',splashScreen:false,letterbox:'off',scale:'exactfit',forceScale:true,contextMenu:'off',upgradeToHttps:false,openUrlMode:'deny',warnOnUnsupportedContent:false,logLevel:'error'};
+ const s=document.createElement('script');s.src=ENGINE+'ruffle.js';s.onload=()=>ok(window.RufflePlayer.newest());s.onerror=()=>{ruffle=null;no(Error('The Flash player did not load. Check your connection once, then try again.'))};document.head.append(s)}));
 const stayAwake=async()=>{try{if(player&&!document.hidden){const w=await navigator.wakeLock?.request('screen');if(player)wake=w;else w?.release()}}catch(e){}};
 /* Counts launches, so one that was quit while still loading does not start late. */
 let run=0;

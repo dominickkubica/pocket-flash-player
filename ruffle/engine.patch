@@ -1,0 +1,562 @@
+diff --git a/core/src/avm1.rs b/core/src/avm1.rs
+index 857fe50dd..f6455c2c8 100644
+--- a/core/src/avm1.rs
++++ b/core/src/avm1.rs
+@@ -36,6 +36,7 @@ pub use function::ExecutionReason;
+ pub use globals::array::ArrayBuilder;
+ pub use globals::context_menu::make_context_menu_state;
+ pub use globals::sound::start as start_sound;
++pub use object_reference::CachedMovieClipPath;
+ pub use object::{NativeObject, Object, ObjectHandle, ObjectPtr};
+ pub use property::Attribute;
+ pub use property_map::PropertyMap;
+diff --git a/core/src/avm1/object.rs b/core/src/avm1/object.rs
+index 12d9df2cc..faa48a175 100644
+--- a/core/src/avm1/object.rs
++++ b/core/src/avm1/object.rs
+@@ -449,6 +449,16 @@ pub fn search_prototype<'gc>(
+             return Err(Error::PrototypeRecursionLimit);
+         }
+ 
++        if let Some(stored) = p.get_plain_stored(name, activation) {
++            if let Some(value) = stored {
++                return Ok(Some((value, depth)));
++            }
++
++            proto = p.proto(activation);
++            depth += 1;
++            continue;
++        }
++
+         if let Some(result) = p.call_getter(name, this.into(), activation).transpose() {
+             match result {
+                 Err(Error::PropertyRecursionLimit) => {
+diff --git a/core/src/avm1/object/script_object.rs b/core/src/avm1/object/script_object.rs
+index ce623073c..473ce3836 100644
+--- a/core/src/avm1/object/script_object.rs
++++ b/core/src/avm1/object/script_object.rs
+@@ -6,7 +6,7 @@ use crate::avm1::property::{Attribute, Property};
+ use crate::avm1::property_map::{Entry, PropertyMap};
+ use crate::avm1::{ObjectPtr, Value};
+ use crate::context::UpdateContext;
+-use crate::display_object::{DisplayObject, TDisplayObject as _};
++use crate::display_object::{DisplayObject, TDisplayObject as _, TDisplayObjectContainer};
+ use crate::ecma_conversions::f64_to_wrapping_i32;
+ use crate::string::{AvmString, StringContext};
+ use core::{fmt, mem};
+@@ -421,6 +421,36 @@ impl<'gc> Object<'gc> {
+         }
+     }
+ 
++    /// Does the work of `call_getter` followed by `get_local_stored` in a single lookup.
++    ///
++    /// Returns `None` if this can't be done because the object is a `super`, or because the
++    /// property has a getter.
++    pub(super) fn get_plain_stored(
++        self,
++        name: AvmString<'gc>,
++        activation: &mut Activation<'_, 'gc>,
++    ) -> Option<Option<Value<'gc>>> {
++        if self.as_super_object().is_some() {
++            return None;
++        }
++
++        let read = self.0.borrow();
++        let property = read
++            .properties
++            .get(name, activation.is_case_sensitive())
++            .filter(|property| property.allow_swf_version(activation.swf_version()));
++
++        match property {
++            Some(property) if property.getter().is_some() => None,
++            Some(property) => Some(Some(property.data())),
++            None => Some(
++                read.native
++                    .as_display_object()
++                    .and_then(|dobj| stage_object::get_property(dobj, name, activation)),
++            ),
++        }
++    }
++
+     /// Call a property setter defined on this object.
+     ///
+     /// Returns the value returned by the setter if the setter was present and
+@@ -563,6 +593,10 @@ impl<'gc> Object<'gc> {
+ 
+         let mut result = Ok(());
+ 
++        if self.0.borrow().watchers.is_empty() {
++            return result;
++        }
++
+         // We can watch built-in properties (like tabEnabled), so property_id
+         // might be 0 in that case.
+         // TODO How should we handle this situation? Add some tests.
+@@ -761,6 +795,46 @@ impl<'gc> Object<'gc> {
+         dobj.is_some_and(|o| stage_object::has_display_object_property(o, activation, name))
+     }
+ 
++    /// Same as calling `has_property` for each name, but walks the prototype chain only once.
++    /// None of the names may be a built-in display object property (those start with `_`).
++    pub fn has_any_property(
++        self,
++        activation: &mut Activation<'_, 'gc>,
++        names: &[AvmString<'gc>],
++    ) -> bool {
++        debug_assert!(!names.iter().any(|name| name.starts_with(b'_')));
++
++        let dobj = match self.native_no_super() {
++            NativeObject::Super(zuper) => {
++                return zuper.this().has_any_property(activation, names);
++            }
++            native => native.as_display_object(),
++        };
++        let case_sensitive = activation.is_case_sensitive();
++
++        if dobj.is_none_or(|o| !o.avm1_removed()) {
++            {
++                let read = self.0.borrow();
++                if !read.properties.is_empty()
++                    && names
++                        .iter()
++                        .any(|&name| read.properties.contains_key(name, case_sensitive))
++                {
++                    return true;
++                }
++            }
++
++            if let Value::Object(proto) = self.proto(activation)
++                && proto.has_any_property(activation, names)
++            {
++                return true;
++            }
++        }
++
++        dobj.and_then(|o| o.as_container())
++            .is_some_and(|c| c.has_child_named(names, case_sensitive))
++    }
++
+     /// Checks if the object has a given named property on itself (and not,
+     /// say, the object's prototype or superclass)
+     pub fn has_own_property(
+diff --git a/core/src/avm1/object_reference.rs b/core/src/avm1/object_reference.rs
+index 4bf808510..4b7a9eb5b 100644
+--- a/core/src/avm1/object_reference.rs
++++ b/core/src/avm1/object_reference.rs
+@@ -1,6 +1,6 @@
+ use super::{Activation, Object, object::ObjectWeak};
+ use crate::{
+-    display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer},
++    display_object::{DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer},
+     string::{AvmString, WStr, WString},
+ };
+ use gc_arena::lock::Lock;
+@@ -47,6 +47,42 @@ impl<'gc> MovieClipPath<'gc> {
+     }
+ }
+ 
++/// The last path made for a clip, with everything it was made from.
++#[derive(Copy, Clone, Collect)]
++#[collect(no_drop)]
++pub struct CachedMovieClipPath<'gc> {
++    parent: Option<Gc<'gc, MovieClipPath<'gc>>>,
++    name: Option<AvmString<'gc>>,
++    path: Gc<'gc, MovieClipPath<'gc>>,
++}
++
++impl<'gc> CachedMovieClipPath<'gc> {
++    /// Returns the path of a clip, or `None` if one of its parents isn't a movie clip.
++    fn get(mc: &Mutation<'gc>, clip: MovieClip<'gc>) -> Option<Gc<'gc, MovieClipPath<'gc>>> {
++        let parent = match clip.avm1_parent() {
++            Some(parent) => Some(Self::get(mc, parent.as_movie_clip()?)?),
++            None => None,
++        };
++        let name = clip.name();
++
++        if let Some(cached) = clip.cached_avm1_path() {
++            let is_current = match (parent, cached.parent) {
++                (Some(new), Some(old)) => Gc::ptr_eq(new, old) && name == cached.name,
++                // The path of a root only depends on its level.
++                (None, None) => cached.path.level == clip.depth(),
++                _ => false,
++            };
++            if is_current {
++                return Some(cached.path);
++            }
++        }
++
++        let path = Gc::new(mc, MovieClipPath::new_from_path(mc, clip.path()));
++        clip.set_cached_avm1_path(mc, Self { parent, name, path });
++        Some(path)
++    }
++}
++
+ /// Represents a reference to a movie clip in AVM1
+ /// This consists of a string path which will be resolved to a target value when used
+ /// This also handles caching to maintain performance
+@@ -58,7 +94,7 @@ pub struct MovieClipReference<'gc>(Gc<'gc, MovieClipReferenceData<'gc>>);
+ #[collect(no_drop)]
+ struct MovieClipReferenceData<'gc> {
+     /// The path to the target clip
+-    path: MovieClipPath<'gc>,
++    path: Gc<'gc, MovieClipPath<'gc>>,
+ 
+     /// A weak reference to the target stage object that `path` points to
+     /// This is used for fast-path resolving when possible, as well as for re-generating `path` (in the case the target object is renamed)
+@@ -74,17 +110,26 @@ impl<'gc> MovieClipReference<'gc> {
+         // We can't use as_display_object here as we explicitly don't want to convert `SuperObjects`
+         let display_object = object.as_display_object_no_super()?;
+         let (path, cached) = if let DisplayObject::MovieClip(mc) = display_object {
+-            (mc.path(), display_object.object1()?)
++            let cached = display_object.object1()?;
++            let path = CachedMovieClipPath::get(activation.gc(), mc).unwrap_or_else(|| {
++                let path = MovieClipPath::new_from_path(activation.gc(), mc.path());
++                Gc::new(activation.gc(), path)
++            });
++            (path, cached)
+         } else if activation.swf_version() <= 5 {
+             let display_object = Self::process_swf5_references(activation, display_object)?;
+ 
+-            (display_object.path(), display_object.object1()?)
++            let path = MovieClipPath::new_from_path(activation.gc(), display_object.path());
++            (
++                Gc::new(activation.gc(), path),
++                display_object.object1()?,
++            )
+         } else {
+             return None;
+         };
+ 
+         let mc_ref = MovieClipReferenceData {
+-            path: MovieClipPath::new_from_path(activation.gc(), path),
++            path,
+             cached_object: Some(cached.as_weak()).into(),
+         };
+         Some(Self(Gc::new(activation.gc(), mc_ref)))
+@@ -92,7 +137,7 @@ impl<'gc> MovieClipReference<'gc> {
+ 
+     pub fn from_path(gc: &'gc Mutation<'gc>, path: &WStr) -> Self {
+         let mc_ref = MovieClipReferenceData {
+-            path: MovieClipPath::new_from_path(gc, path.to_owned()),
++            path: Gc::new(gc, MovieClipPath::new_from_path(gc, path.to_owned())),
+             cached_object: None.into(),
+         };
+         Self(Gc::new(gc, mc_ref))
+diff --git a/core/src/avm1/property_map.rs b/core/src/avm1/property_map.rs
+index 74fbe1760..6f04cf82f 100644
+--- a/core/src/avm1/property_map.rs
++++ b/core/src/avm1/property_map.rs
+@@ -4,13 +4,35 @@
+ //! the insertion order of properties, which is necessary for accurate
+ //! enumeration order.
+ 
+-use crate::string::{AvmString, WStr, utils as string_utils};
+-use fnv::FnvBuildHasher;
++use crate::string::{AvmString, Units, WStr, utils as string_utils};
+ use gc_arena::Collect;
+ use indexmap::{Equivalent, IndexMap};
+-use std::hash::{Hash, Hasher};
++use std::hash::{BuildHasherDefault, Hash, Hasher};
+ 
+-type FnvIndexMap<K, V> = IndexMap<K, V, FnvBuildHasher>;
++/// Passes on the hash made by `swf_hash_string_ignore_case`, which is already well mixed.
++#[derive(Default)]
++struct NameHasher(u64);
++
++impl Hasher for NameHasher {
++    fn finish(&self) -> u64 {
++        self.0
++    }
++
++    fn write(&mut self, bytes: &[u8]) {
++        for &b in bytes {
++            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(FNV_PRIME);
++        }
++    }
++
++    fn write_u64(&mut self, hash: u64) {
++        self.0 = hash;
++    }
++}
++
++const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
++const FNV_PRIME: u64 = 0x0100_0000_01b3;
++
++type FnvIndexMap<K, V> = IndexMap<K, V, BuildHasherDefault<NameHasher>>;
+ 
+ /// A map from property names to values.
+ #[derive(Default, Clone, Debug, Collect)]
+@@ -22,6 +44,10 @@ impl<'gc, V> PropertyMap<'gc, V> {
+         Self(FnvIndexMap::default())
+     }
+ 
++    pub fn is_empty(&self) -> bool {
++        self.0.is_empty()
++    }
++
+     pub fn contains_key<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> bool {
+         if case_sensitive {
+             self.0.contains_key(&CaseSensitive(key.as_ref()))
+@@ -196,7 +222,15 @@ impl Hash for PropertyName<'_> {
+ }
+ 
+ fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
+-    s.iter()
+-        .for_each(|c| string_utils::swf_to_lowercase(c).hash(state));
+-    state.write_u8(0xff);
++    // FNV-1a over whole code units: the same text must hash the same in both representations.
++    let mix = |hash: u64, unit: u16| {
++        (hash ^ u64::from(string_utils::swf_to_lowercase(unit))).wrapping_mul(FNV_PRIME)
++    };
++    let hash = match s.units() {
++        Units::Bytes(units) => units
++            .iter()
++            .fold(FNV_OFFSET, |hash, &unit| mix(hash, unit.into())),
++        Units::Wide(units) => units.iter().fold(FNV_OFFSET, |hash, &unit| mix(hash, unit)),
++    };
++    state.write_u64(hash);
+ }
+diff --git a/core/src/display_object/container.rs b/core/src/display_object/container.rs
+index 61b8459b8..643bc04b2 100644
+--- a/core/src/display_object/container.rs
++++ b/core/src/display_object/container.rs
+@@ -12,7 +12,7 @@ use crate::display_object::movie_clip::MovieClip;
+ use crate::display_object::stage::Stage;
+ use crate::display_object::{Depth, DisplayObject, TDisplayObject, TInteractiveObject};
+ use crate::focus_tracker::TabOrder;
+-use crate::string::WStr;
++use crate::string::{AvmString, WStr};
+ use crate::tag_utils::SwfMovie;
+ use gc_arena::{Collect, Mutation};
+ use ruffle_macros::{enum_trait_object, istr};
+@@ -176,6 +176,12 @@ pub trait TDisplayObjectContainer<'gc>:
+         self.raw_container().get_name(name, case_sensitive)
+     }
+ 
++    /// Returns whether `child_by_name` would find something for any of these names.
++    #[no_dynamic]
++    fn has_child_named(self, names: &[AvmString<'gc>], case_sensitive: bool) -> bool {
++        self.raw_container().has_name(names, case_sensitive)
++    }
++
+     /// Returns the number of children on the render list.
+     #[no_dynamic]
+     fn num_children(self) -> usize {
+@@ -886,6 +892,29 @@ impl<'gc> ChildContainer<'gc> {
+     ///
+     /// If multiple children with the same name exist, the one that occurs
+     /// first in the render list wins.
++    fn has_name(&self, names: &[AvmString<'gc>], case_sensitive: bool) -> bool {
++        let matches = |child: &DisplayObject<'gc>| {
++            child.name().is_some_and(|child_name| {
++                names.iter().any(|name| {
++                    // Changing case never changes the length.
++                    child_name.len() == name.len()
++                        && if case_sensitive {
++                            child_name == *name
++                        } else {
++                            child_name.eq_ignore_case(name)
++                        }
++                })
++            })
++        };
++
++        // Search the same list as `get_name`.
++        if self.has_pending_removals {
++            self.depth_list.values().any(matches)
++        } else {
++            self.render_list.iter().any(matches)
++        }
++    }
++
+     fn get_name(&self, name: &WStr, case_sensitive: bool) -> Option<DisplayObject<'gc>> {
+         if self.has_pending_removals {
+             // Find matching children by searching the depth list
+diff --git a/core/src/display_object/movie_clip.rs b/core/src/display_object/movie_clip.rs
+index dec6b81b3..59c51ea37 100644
+--- a/core/src/display_object/movie_clip.rs
++++ b/core/src/display_object/movie_clip.rs
+@@ -3,6 +3,7 @@ use crate::avm1::ActivationIdentifier as Avm1ActivationIdentifier;
+ use crate::avm1::Avm1;
+ use crate::avm1::ExecutionReason as Avm1ExecutionReason;
+ use crate::avm1::globals::AVM_DEPTH_BIAS;
++use crate::avm1::CachedMovieClipPath;
+ use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
+ use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
+ use crate::avm2::Activation as Avm2Activation;
+@@ -220,6 +221,9 @@ pub struct MovieClipData<'gc> {
+ 
+     /// Show a hand cursor when the clip is in button mode.
+     avm2_use_hand_cursor: Cell<bool>,
++
++    /// The last path made for an AVM1 reference to this clip.
++    avm1_path: Lock<Option<CachedMovieClipPath<'gc>>>,
+ }
+ 
+ #[derive(Clone, Collect)]
+@@ -246,6 +250,7 @@ impl<'gc> MovieClipData<'gc> {
+             audio_stream: Cell::new(None),
+             object1: Lock::new(None),
+             object2: Lock::new(None),
++            avm1_path: Lock::new(None),
+             clip_event_handlers: OnceCell::new(),
+             clip_event_flags: Cell::new(ClipEventFlag::empty()),
+             flags: Cell::new(MovieClipFlags::empty()),
+@@ -2296,6 +2301,14 @@ impl<'gc> MovieClip<'gc> {
+         self.0.drawing.get().map(|d| d.borrow())
+     }
+ 
++    pub fn cached_avm1_path(self) -> Option<CachedMovieClipPath<'gc>> {
++        self.0.avm1_path.get()
++    }
++
++    pub fn set_cached_avm1_path(self, mc: &Mutation<'gc>, path: CachedMovieClipPath<'gc>) {
++        unlock!(Gc::write(mc, self.0), MovieClipData, avm1_path).set(Some(path));
++    }
++
+     pub fn is_button_mode(self, context: &mut UpdateContext<'gc>) -> bool {
+         if self.forced_button_mode()
+             || self
+@@ -2314,13 +2327,16 @@ impl<'gc> MovieClip<'gc> {
+                 self.avm1_root(),
+             );
+ 
+-            ClipEvent::BUTTON_EVENT_METHODS
+-                .iter()
+-                .copied()
+-                .any(|handler| {
+-                    let handler = AvmString::new_utf8(activation.gc(), handler);
+-                    object.has_property(&mut activation, handler)
+-                })
++            let handlers = [
++                istr!(&activation, "onDragOver"),
++                istr!(&activation, "onDragOut"),
++                istr!(&activation, "onPress"),
++                istr!(&activation, "onRelease"),
++                istr!(&activation, "onReleaseOutside"),
++                istr!(&activation, "onRollOut"),
++                istr!(&activation, "onRollOver"),
++            ];
++            object.has_any_property(&mut activation, &handlers)
+         } else {
+             false
+         }
+@@ -3001,12 +3017,21 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
+             // true.
+             // InteractiveObject.mouseEnabled:
+             // "Any children of this instance on the display list are not affected."
+-            if self.mouse_enabled() && self.world_bounds(BoundsMode::Engine).contains(point) {
+-                // This MovieClip operates in "button mode" if it has a mouse handler,
+-                // either via on(..) or via property mc.onRelease, etc.
+-                let is_button_mode = self.is_button_mode(context);
++            //
++            // This MovieClip operates in "button mode" if it has a mouse handler,
++            // either via on(..) or via property mc.onRelease, etc.
++            // Neither check has side effects, so do the cheaper one first: measuring the world
++            // bounds walks the whole subtree, which is quadratic in depth over a full pick.
++            if self.mouse_enabled() {
++                let is_hit = if self.is_empty() {
++                    self.world_bounds(BoundsMode::Engine).contains(point)
++                        && self.is_button_mode(context)
++                } else {
++                    self.is_button_mode(context)
++                        && self.world_bounds(BoundsMode::Engine).contains(point)
++                };
+ 
+-                if is_button_mode {
++                if is_hit {
+                     let mut options = HitTestOptions::SKIP_INVISIBLE;
+                     options.set(HitTestOptions::SKIP_MASK, self.maskee().is_none());
+                     if self.hit_test_shape(context, point, options) {
+diff --git a/core/src/player.rs b/core/src/player.rs
+index b69511750..bf11a238a 100644
+--- a/core/src/player.rs
++++ b/core/src/player.rs
+@@ -1539,7 +1539,17 @@ impl Player {
+                 && changed_mouse_buttons.is_empty()
+                 && context.mouse_data.hovered.is_some();
+ 
+-            let new_over_object = if mouse_in_stage {
++            // The pick is only looked at when the mouse did something, when there is something new
++            // to hover, or when the hovered object went away. It walks everything on the stage, so
++            // don't run it on idle frames where its result would be thrown away.
++            let pick_is_used = !skip_mouse_hover
++                || context.mouse_data.hovered.is_none_or(|hovered| {
++                    let object = hovered.as_displayobject();
++                    !object.visible()
++                        || (!object.movie().is_action_script_3() && object.avm1_removed())
++                });
++
++            let new_over_object = if mouse_in_stage && pick_is_used {
+                 run_mouse_pick(context, true)
+             } else {
+                 None
+diff --git a/render/wgpu/src/backend.rs b/render/wgpu/src/backend.rs
+index c64e89ff0..0af7ae58f 100644
+--- a/render/wgpu/src/backend.rs
++++ b/render/wgpu/src/backend.rs
+@@ -1239,7 +1239,7 @@ impl ActiveFrame {
+             command_encoder: descriptors
+                 .device
+                 .create_command_encoder(&Default::default()),
+-            staging_belt: wgpu::util::StagingBelt::new(65536),
++            staging_belt: wgpu::util::StagingBelt::new(1 << 18),
+             draws_since_flush: 0,
+         }
+     }
+diff --git a/render/wgpu/src/dynamic_transforms.rs b/render/wgpu/src/dynamic_transforms.rs
+index 28bc2f5f2..d0ac92456 100644
+--- a/render/wgpu/src/dynamic_transforms.rs
++++ b/render/wgpu/src/dynamic_transforms.rs
+@@ -2,7 +2,9 @@ use crate::Transforms;
+ use crate::descriptors::Descriptors;
+ use std::mem;
+ 
+-const ESTIMATED_OBJECTS_PER_CHUNK: u64 = 200;
++/// Running out of room ends the render pass, which has to resolve and reload the whole
++/// multisampled target, so leave space for a busy frame.
++const ESTIMATED_OBJECTS_PER_CHUNK: u64 = 1024;
+ 
+ pub struct DynamicTransforms {
+     pub buffer: wgpu::Buffer,
+@@ -11,10 +13,13 @@ pub struct DynamicTransforms {
+ 
+ impl DynamicTransforms {
+     pub fn new(descriptors: &Descriptors) -> Self {
++        // Every entry is padded to the uniform offset alignment. The binding itself only covers one
++        // entry, so `max_uniform_buffer_binding_size` does not limit the whole buffer.
++        let entry_size = (mem::size_of::<Transforms>() as u64)
++            .next_multiple_of(descriptors.limits.min_uniform_buffer_offset_alignment.max(1) as u64);
+         let buffer = descriptors.device.create_buffer(&wgpu::BufferDescriptor {
+             label: None,
+-            size: (mem::size_of::<Transforms>() as u64 * ESTIMATED_OBJECTS_PER_CHUNK)
+-                .min(descriptors.limits.max_uniform_buffer_binding_size as u64)
++            size: (entry_size * ESTIMATED_OBJECTS_PER_CHUNK)
+                 .min(descriptors.limits.max_buffer_size),
+             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+             mapped_at_creation: false,
+diff --git a/web/packages/core/tools/build_wasm.ts b/web/packages/core/tools/build_wasm.ts
+index 5ccba923a..23bf9f63e 100644
+--- a/web/packages/core/tools/build_wasm.ts
++++ b/web/packages/core/tools/build_wasm.ts
+@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, rmSync } from "fs";
+ import * as process from "process";
+ 
+ function runWasmOpt({ path, flags }: { path: string; flags?: string[] }) {
+-    let args = ["-o", path, "-O", "-g", path];
++    let args = ["-o", path, "-O3", "-g", path];
+     if (flags) {
+         args = args.concat(flags);
+     }
+diff --git a/wstr/src/utils.rs b/wstr/src/utils.rs
+index d8a8567b5..26ec8b1ed 100644
+--- a/wstr/src/utils.rs
++++ b/wstr/src/utils.rs
+@@ -86,6 +86,7 @@ pub fn utf16_code_unit_to_char(c: u16) -> char {
+ 
+ /// Maps a UCS2 code unit to its lowercase variant according to the Flash Player.
+ /// Note that this mapping is different that Rust's `to_lowercase`.
++#[inline]
+ pub fn swf_to_lowercase(c: u16) -> u16 {
+     if c < 0x80 {
+         return (c as u8).to_ascii_lowercase().into();

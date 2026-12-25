@@ -29,4 +29,4 @@ After changing any file, bump `VERSION` in `sw.js`, and list new files there.
 
 Never rename the `pocket-flash` database, its stores, the saved-game keys or the game addresses: existing progress depends on them.
 
-Ruffle 0.5.0 is included under its own MIT / Apache-2.0 licenses, found in `ruffle/`.
+`ruffle/` holds a modified build of Ruffle 0.5.0, under Ruffle's own MIT / Apache-2.0 licenses, found there. The changes only make it faster: `ruffle/engine.patch` is the whole difference from Ruffle's `v0.5.0` tag. Build it as Ruffle's `web/README.md` describes, with `lto="fat"` and `codegen-units=1` for the `web-wasm-extensions` profile, then run `wasm-opt --strip-debug` on the result. `ruffle-old/` is the unmodified Ruffle 0.5.0 build for devices without WebAssembly SIMD (iOS before 16.4); `js/engine.js` picks between them.
