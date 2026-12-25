@@ -1,0 +1,55 @@
+'use strict';
+/* ---- touch ----
+ A press is held back for a moment so that a pinch never clicks the game.
+ One finger: tap and drag as a mouse. After a Build button: drag to aim (the
+ target sits above your finger) and lift to place. Two fingers: the game's own zoom. */
+const HOLD=65,LIFT=46;let one=null,pinch=null;const fingers=new Map();
+/* Leave about one game frame between hover, press and release, and keep them in order.
+   #touch covers the canvas because a lifting finger sends it a real 'pointer left', which cancels the press. */
+const GAP=35;let hoverAt=0,downAt=0,lastDue=0,hx=-1,hy=-1;
+function mouse(type,x,y,down){
+ const now=performance.now();let due=Math.max(now,lastDue);
+ if(type==='pointerdown')due=Math.max(due,hoverAt+GAP);if(type==='pointerup')due=Math.max(due,downAt+GAP);
+ if(type==='pointermove'&&!down&&Math.hypot(x-hx,y-hy)>3){hoverAt=due;hx=x;hy=y}
+ if(type==='pointerdown')downAt=due;lastDue=due;
+ queue.push({due,args:[type,x,y,down]});drain();
+}
+/* One queue, so a slow frame can never let a release overtake its press. */
+const queue=[];let drainAt=0;
+function drain(){
+ clearTimeout(drainAt);
+ while(queue.length&&queue[0].due-performance.now()<1)fire(...queue.shift().args);
+ if(queue.length)drainAt=setTimeout(drain,queue[0].due-performance.now());
+}
+function fire(type,x,y,down){const c=canvas();if(!c)return;c.dispatchEvent(new PointerEvent(type,{bubbles:true,composed:true,cancelable:true,pointerId:1,pointerType:'mouse',isPrimary:true,button:type==='pointermove'?-1:0,buttons:down?1:0,...client(x,y)}))}
+const press=o=>{if(o.sent||(!o.moved&&shopHit(o.x0,o.y0)))return;o.sent=true;clearTimeout(o.timer);mouse('pointerdown',o.x0,o.y0,true)};
+const click=(x,y)=>{mouse('pointermove',x,y,false);mouse('pointerdown',x,y,true);mouse('pointerup',x,y,false)};
+/* A finger never moves off a button as a mouse does, which left its tooltip stuck. Rest the pointer on the top bar. */
+const leave=()=>{if(!one&&!aim)mouse('pointermove',view.offsetWidth/2,3,false)};
+function drop(){if(!one)return;clearTimeout(one.timer);if(one.sent){if(!one.moved)mouse('pointermove',-99,-99,true);mouse('pointerup',one.moved?one.x:-99,one.moved?one.y:-99,false)}one=null}
+const view=$('view'),stop=e=>{if(e.isTrusted&&e.pointerType!=='mouse'){e.stopPropagation();e.preventDefault();return true}return false};
+view.addEventListener('pointerdown',e=>{
+ if(!stop(e))return;try{view.setPointerCapture(e.pointerId)}catch(_){}
+ const p=local(e);fingers.set(e.pointerId,{...p});
+ if(fingers.size===1){const o=one={id:e.pointerId,x0:p.x,y0:p.y,x:p.x,y:p.y,at:performance.now(),moved:false,sent:false,aim:!!aim};if(!o.aim)mouse('pointermove',o.x,o.y,false);o.timer=setTimeout(()=>{if(o.aim)mouse('pointermove',o.x,o.y-LIFT,false);else press(o)},o.aim?130:HOLD)}
+ else{drop();const[a,b]=[...fingers.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2,sum:0}}
+},true);
+view.addEventListener('pointermove',e=>{
+ if(!stop(e))return;const f=fingers.get(e.pointerId);if(!f)return;const q=local(e);f.x=q.x;f.y=q.y;
+ if(one&&one.id===e.pointerId){one.x=f.x;one.y=f.y;if(!one.moved&&Math.hypot(f.x-one.x0,f.y-one.y0)>7)one.moved=true;
+  if(one.aim){if(one.moved)mouse('pointermove',f.x,f.y-LIFT,false)}else if(one.moved||one.sent){press(one);mouse('pointermove',f.x,f.y,true)}}
+ else if(pinch&&fingers.size===2){const[a,b]=[...fingers.values()],d=Math.hypot(a.x-b.x,a.y-b.y),x=(a.x+b.x)/2,y=(a.y+b.y)/2;
+  if(mag>1){px+=x-pinch.x;py+=y-pinch.y;layout()}
+  pinch.sum+=d-pinch.d;while(Math.abs(pinch.sum)>=16){const s=Math.sign(pinch.sum);pinch.sum-=16*s;canvas()?.dispatchEvent(new WheelEvent('wheel',{bubbles:true,composed:true,cancelable:true,deltaY:-100*s,...client(x,y)}))}
+  pinch.d=d;pinch.x=x;pinch.y=y}
+},true);
+for(const n of['pointerup','pointercancel'])view.addEventListener(n,e=>{
+ if(!stop(e))return;fingers.delete(e.pointerId);if(fingers.size<2)pinch=null;
+ const o=one;if(!o||o.id!==e.pointerId)return;if(n==='pointercancel')return drop();
+ clearTimeout(o.timer);one=null;
+ if(o.aim&&!o.moved&&shopHit(o.x,o.y)){const h=shopHit(o.x,o.y),q=h.info?fromStage(h):o;click(q.x,q.y);if(!h.info)setAim({})}
+ else if(o.aim){const quick=!o.moved&&performance.now()-o.at<130;click(o.x,quick?o.y:o.y-LIFT);if(!multi)setAim(null)}
+ else{if(!o.sent){const h=shopHit(o.x,o.y),q=h?.info?fromStage(h):o;click(q.x,q.y)}else mouse('pointerup',o.x,o.y,false);if(onDetails(o))setTimeout(leave,130);if(!o.moved&&onBuildRow(o))setAim({})}
+},true);
+for(const n of['touchstart','touchmove','touchend'])view.addEventListener(n,e=>e.preventDefault(),{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault());document.addEventListener('contextmenu',e=>e.preventDefault());

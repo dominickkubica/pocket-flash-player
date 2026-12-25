@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Flash Player">
 <meta name="format-detection" content="telephone=no">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0a1020">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
@@ -17,22 +17,47 @@
 </head>
 <body>
 <main id="home">
- <h1>Pocket Flash Player</h1>
- <p class="sub">Your own copies, kept on this device. No games are included.</p>
- <aside id="install" hidden><strong>Get full screen</strong><ol><li>Tap Share in Safari</li><li>Choose Add to Home Screen</li><li>Open it from the new icon, then add your zips there</li></ol></aside>
- <div id="games"></div>
- <label id="add" class="btn">Add game zips<input id="file" type="file" accept=".zip,application/zip" multiple></label>
- <div id="opts"><span id="optL">Graphics</span><div role="group" aria-labelledby="optL"><button data-gfx="fast">Fastest</button><button data-gfx="balanced">Balanced</button><button data-gfx="sharp">Sharpest</button></div></div>
- <div id="saves"><button id="copy">Copy progress</button><button id="paste">Paste progress</button></div>
- <p id="status" role="status"></p>
+ <div class="col">
+  <h1>Games</h1>
+  <div id="games"></div>
+  <div class="group"><div class="card"><label id="add" class="row"><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 19h14" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="txt"><b>Add Game Zips</b><small>Your own files. They stay on this device.</small></span><input id="file" type="file" accept=".zip,application/zip" multiple></label></div></div>
+  <p id="status" role="status"></p>
+  <aside id="install" class="hero" hidden><p class="eyebrow">FULL SCREEN</p><h2>Add It to Your Home Screen</h2><ol><li>Copy your progress, if you have already played.</li><li>Tap Share, then Add to Home Screen.</li><li>Open the new icon, add your zips, then paste your progress.</li></ol></aside>
+ </div>
+ <div class="col">
+  <section class="group"><h3 id="shpL">Layout</h3><div class="card" role="radiogroup" aria-labelledby="shpL">
+   <button class="row" role="radio" data-shape="phone"><span class="txt"><b>Phone</b><small>Fills the screen, structures on the right</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
+   <button class="row" role="radio" data-shape="fill"><span class="txt"><b>Stretched</b><small>Original screen, stretched to the edges</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
+   <button class="row" role="radio" data-shape="original"><span class="txt"><b>Original</b><small>Original shape, buttons at the sides</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button></div></section>
+  <section class="group"><h3 id="optL">Graphics</h3><div class="card" role="radiogroup" aria-labelledby="optL">
+   <button class="row" role="radio" data-gfx="fast"><span class="txt"><b>Fastest</b><small>Smoothest in big battles</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
+   <button class="row" role="radio" data-gfx="balanced"><span class="txt"><b>Balanced</b><small>Sharp and quick</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
+   <button class="row" role="radio" data-gfx="sharp"><span class="txt"><b>Sharpest</b><small>Uses more battery</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button></div></section>
+  <section class="group"><h3>Progress</h3><div class="card">
+   <button id="copy" class="row"><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M9 9h10v11H9zM5 15V4h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><span class="txt"><b>Copy Progress</b></span></button>
+   <button id="paste" class="row"><span class="tile good"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5h12v15H6zM9.500 3.500h5v3h-5zM12 10v6m-2.500-2.500L12 16l2.500-2.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg></span><span class="txt"><b>Paste Progress</b></span></button></div>
+   <p class="foot">Saved automatically while you play. Copy and paste it to move to the Home Screen app or another browser.</p></section>
+ </div>
 </main>
 <section id="play" hidden>
  <div id="view"><div id="clip"><div id="mount"></div></div><div id="touch"></div><p id="loading">Loading…</p></div>
  <div id="left" class="pad" aria-label="Build"></div>
  <div id="right" class="pad" aria-label="Actions"></div>
  <button id="dot" aria-label="Menu"><i></i></button>
- <div id="sheet" hidden><div role="dialog" aria-label="Menu"><button id="mBack" class="go">Back to game</button><button id="mSize">Original shape and side buttons</button><button id="mTall">Show lower panel</button><button id="mExit">Quit to library</button></div></div>
+ <div id="sheet" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mT"><i class="grab"></i><h2 id="mT">Paused</h2><button id="mBack" class="btn go">Resume</button><button id="mTall" class="btn">Show Lower Panel</button><button id="mExit" class="btn danger">Save and Quit</button></div></div>
 </section>
-<script src="app.js"></script>
+<script src="js/config.js"></script>
+<script src="js/store.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/server.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/phone.js"></script>
+<script src="js/player.js"></script>
+<script src="js/saves.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/keys.js"></script>
+<script src="js/touch.js"></script>
+<script src="js/main.js"></script>
 </body>
 </html>

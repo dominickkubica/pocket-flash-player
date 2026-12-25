@@ -1,1 +1,1 @@
-{"name":"Pocket Flash Player","short_name":"Flash Player","start_url":"./","scope":"./","display":"standalone","orientation":"any","background_color":"#14181d","theme_color":"#14181d","icons":[{"src":"icon.png","sizes":"180x180","type":"image/png"}]}
+{"name":"Pocket Flash Player","short_name":"Flash Player","start_url":"./","scope":"./","display":"standalone","orientation":"any","background_color":"#0a1020","theme_color":"#0a1020","icons":[{"src":"icon.png","sizes":"512x512","type":"image/png"}]}

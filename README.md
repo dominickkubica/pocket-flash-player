@@ -1,7 +1,31 @@
 # Pocket Flash Player
 
-A small touch-friendly, offline front end for [Ruffle](https://ruffle.rs), the open-source Flash emulator. It plays game files that you supply yourself.
+A touch-friendly, offline front end for [Ruffle](https://ruffle.rs), the open-source Flash emulator, made for playing The Space Game on an iPhone in full-screen landscape. It plays game files that you supply yourself.
 
 **No game files are included.** Files you add are kept in your own browser. This project is not affiliated with the games' creators, who keep all rights to them.
+
+## Code
+
+Plain scripts with no build step. They share one global scope and load in this order:
+
+| File | What it does |
+| --- | --- |
+| `js/config.js` | Game list and shared helpers |
+| `js/store.js` | Reads zips and keeps game files in IndexedDB |
+| `js/settings.js` | Screen shape and graphics settings |
+| `js/server.js` | Answers the games' requests to servers that no longer exist |
+| `js/audio.js` | Sound start-up on iOS |
+| `js/library.js` | Home screen |
+| `js/phone.js` | Rearranges a copy of the game, in memory, for a wide screen |
+| `js/player.js` | Starts and quits a game |
+| `js/saves.js` | Autosave, and copying or pasting progress |
+| `js/layout.js` | Screen measurements and coordinate conversion |
+| `js/keys.js` | Side buttons and the in-game menu |
+| `js/touch.js` | Turns touches into mouse input |
+| `js/main.js` | Start-up |
+
+After changing any file, bump `VERSION` in `sw.js`, and list new files there.
+
+Never rename the `pocket-flash` database, its stores, the saved-game keys or the game addresses: existing progress depends on them.
 
 Ruffle 0.5.0 is included under its own MIT / Apache-2.0 licenses, found in `ruffle/`.

@@ -1,38 +1,54 @@
+/* Values follow the Solaris app's theme: surfaces, type sizes, radii and control heights. */
+:root{--bg:#0a1020;--panel:#141b2c;--panel2:#212b42;--line:#28334a;--text:#e6ebf2;--muted:#8b95a7;--accent:#3b7ded;--link:#6b9ff5;--good:#1fd9a0;--bad:#ff3b69;
+ --card:var(--panel);--press:var(--panel2);--dim:var(--muted);--hot:var(--accent);
+ --l:env(safe-area-inset-left);--r:env(safe-area-inset-right);--t:env(safe-area-inset-top);--b:env(safe-area-inset-bottom)}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
-:root{--l:env(safe-area-inset-left);--r:env(safe-area-inset-right);--t:env(safe-area-inset-top);--b:env(safe-area-inset-bottom);--hot:#f08a3c}
-html,body{height:100%;background:#000;color:#f1ede6;font:16px/1.4 system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%;overscroll-behavior:none}
+html,body{height:100%;background:#000;color:var(--text);font:17px/1.35 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%;overscroll-behavior:none}
 [hidden]{display:none!important}
-button,.btn{font:600 15px/1.15 system-ui,-apple-system,sans-serif;color:inherit;background:#262b31;border:0;border-radius:10px;min-height:46px;padding:10px 16px;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;cursor:pointer}
-button:active,.btn:active{background:#3a424b}
-button:disabled{opacity:.38}
-button:focus-visible,.btn:focus-within{outline:2px solid var(--hot);outline-offset:2px}
-.go{background:var(--hot);color:#1b0f05}.go:active{background:#ffa765}
-#home{position:fixed;inset:0;overflow-y:auto;background:#121518;padding:calc(26px + var(--t)) calc(20px + var(--r)) calc(26px + var(--b)) calc(20px + var(--l))}
-#home>*{max-width:560px;margin-left:auto;margin-right:auto}
-h1{font-size:30px;line-height:1.1;letter-spacing:-.02em}
-.sub{color:#a9afb4;margin-top:6px;margin-bottom:20px}
-#install{background:#2c2016;border-radius:12px;padding:14px 16px;margin-bottom:18px}#install ol{padding-left:20px;margin-top:6px;color:#e2cdb9}
-.game{display:flex;align-items:center;gap:12px;padding:14px 0;border-top:1px solid #2a3036}
-.game div{flex:1}.game small{display:block;color:#a9afb4}.game button{min-width:84px}
-#add{display:flex;width:100%;margin-top:14px;position:relative}#file{position:absolute;opacity:0;width:1px;height:1px}
-#opts{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;flex-wrap:wrap}
-#opts div{display:flex;gap:4px;background:#1c2125;border-radius:12px;padding:4px}
-#opts button{min-height:44px;padding:6px 13px;font-size:14px;background:none}#opts button[aria-pressed=true]{background:#3a424b}
-#status{color:#f5c49c;margin-top:16px;min-height:1.4em}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;touch-action:manipulation;cursor:pointer}
+:focus-visible,.row:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+.btn{height:52px;padding:0 20px;border-radius:12px;font-weight:600;background:var(--panel);color:var(--link);display:flex;align-items:center;justify-content:center;transition:opacity .12s,transform .12s}
+.btn:active{opacity:.6;transform:scale(.98)}
+.btn.go{background:var(--accent);color:#fff}.btn.danger{background:none;border:1px solid var(--bad);color:var(--bad)}
+#home{position:fixed;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--bg);padding:calc(16px + var(--t)) calc(16px + var(--r)) calc(28px + var(--b)) calc(16px + var(--l));display:grid;gap:24px;align-content:start;justify-content:center;grid-template-columns:minmax(0,460px)}
+.col{display:grid;gap:20px;align-content:start;min-width:0}
+h1{font-size:34px;line-height:1.2;font-weight:700}
+h2{font-size:20px;line-height:1.25;font-weight:700}
+h3{font-size:13px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;color:var(--muted);padding:0 16px 6px}
+.foot{font-size:13px;color:var(--muted);padding:6px 16px 0}
+#games{display:grid;gap:12px}
+.hero{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:4px}
+.hero h2{font-size:28px;line-height:1.15}.hero p{font-size:15px;color:var(--muted)}
+.hero .eyebrow{font-size:12px;line-height:20px;font-weight:700;letter-spacing:.6px;color:var(--link)}.hero .btn{margin-top:12px;width:100%}
+#install h2{font-size:20px}#install ol{padding-left:20px;margin-top:6px;font-size:15px;color:var(--muted);display:grid;gap:4px}
+.card{background:var(--panel);border-radius:12px;overflow:hidden}
+.row{width:100%;min-height:60px;padding:9px 16px;display:flex;align-items:center;gap:12px;text-align:left;position:relative;cursor:pointer}
+.row+.row::before{content:"";position:absolute;top:0;left:16px;right:0;height:1px;background:var(--line);transform:scaleY(.5)}
+.row:active{background:var(--panel2)}
+.txt{flex:1;min-width:0}.txt b{display:block;font-weight:500}.txt small{display:block;font-size:15px;color:var(--muted)}
+.tile{flex:none;width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--link);background:#3b7ded26;border:1px solid #3b7ded55}
+.tile.good{color:var(--good);background:#1fd9a026;border-color:#1fd9a055}.tile svg{width:19px}
+.tick{flex:none;width:20px;color:var(--link);opacity:0}.tick svg{display:block}[aria-checked=true] .tick{opacity:1}
+.pill{flex:none;height:44px;padding:0 20px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600;transition:opacity .12s,transform .12s}.pill:active{opacity:.6;transform:scale(.98)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#status{font-size:15px;color:var(--good);padding:0 16px}#status:empty{display:none}
+@media (orientation:landscape) and (min-width:640px){#home{grid-template-columns:repeat(2,minmax(0,380px));gap:20px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #play{position:fixed;left:0;top:0;transform-origin:0 0;background:#000;overflow:hidden;touch-action:none}
 #view{position:absolute;overflow:hidden;touch-action:none}
 #clip{position:absolute;overflow:hidden;background:#000}
 #mount,#mount>*{position:absolute;left:0;top:0;width:100%;display:block}#mount>*{height:100%}
-#loading{position:absolute;inset:0;display:grid;place-items:center;color:#a9afb4;pointer-events:none}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);pointer-events:none}
 .pad{position:absolute;display:grid;gap:5px;grid-auto-rows:1fr}
-.pad button{min-height:0;min-width:0;padding:1px;font-size:10px;letter-spacing:-.01em;border-radius:9px;background:#1b1f24;touch-action:none;overflow:hidden}
-.pad button.down{background:#46505a}
+.pad button{min-height:0;min-width:0;padding:1px;font-size:10px;letter-spacing:-.01em;border-radius:9px;background:var(--card);touch-action:none;overflow:hidden}
+.pad button.down{background:var(--press)}
 .pad button[aria-pressed=true]{background:var(--hot);color:#1b0f05}
-#sheet{position:absolute;inset:0;background:#000b;display:grid;place-items:center}
-#sheet div{display:grid;gap:8px;width:min(280px,80vw)}
-#dot{position:absolute;left:2px;top:17%;width:44px;height:44px;min-height:0;padding:0;background:none}
-#dot i{width:26px;height:26px;border-radius:50%;background:#0009;border:1px solid #fff6;opacity:.6}
+#dot{position:absolute;left:2px;top:17%;width:44px;height:44px;min-height:0;padding:0;display:grid;place-items:center}
+#dot i{display:block;width:26px;height:26px;border-radius:50%;background:#0009;border:1px solid #fff6;opacity:.6}
 #dot i::before{content:"";display:block;width:10px;height:2px;margin:8px auto 0;background:#fff;box-shadow:0 4px #fff}
 #touch{position:absolute;inset:0}
 @media (hover:hover) and (pointer:fine){#touch{display:none}}
-#saves{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:18px}
+#sheet{position:absolute;inset:0;background:rgb(0 0 0/.5);display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:min(420px,86%);background:var(--bg);border-radius:20px 20px 0 0;padding:8px 16px 24px;display:grid;gap:12px;animation:up .22s cubic-bezier(.33,1,.68,1)}
+.grab{justify-self:center;width:36px;height:5px;border-radius:3px;background:var(--line)}
+@keyframes up{from{opacity:0;transform:translateY(25px)}}
