@@ -11,10 +11,14 @@ const RIGHT=[act('Upgrade','u','KeyU'),act('Sell','r','KeyR'),act('THEL','t','Ke
  {label:'Zoom +',hold:['q','KeyQ']},{label:'Zoom \u2212',hold:['e','KeyE']},{label:'Magnify',run(){mag=mag===1?1.6:1;const v=$('view');px=-(mag-1)*v.clientWidth/2;py=-(mag-1)*v.clientHeight/2;this.el.setAttribute('aria-pressed',mag>1);layout()}},{label:'Menu',run(){openMenu()}}];
 /* Freeze the game while its menu is open. */
 let freeze=0;
-function openMenu(){const wait=aim?120:0;letGo();saveNow();$('sheet').hidden=false;clearTimeout(freeze);freeze=setTimeout(()=>{try{player?.ruffle().suspend()}catch(e){}},wait)}
+function openMenu(){dbg('menu');const wait=aim?120:0;letGo();saveNow();$('sheet').hidden=false;clearTimeout(freeze);freeze=setTimeout(()=>{try{player?.ruffle().suspend()}catch(e){}},wait)}
 function closeMenu(){clearTimeout(freeze);$('sheet').hidden=true;try{player?.ruffle().resume()}catch(e){}}
 function setMulti(v){if(v===multi)return;multi=v;key(v?'keydown':'keyup','Shift','ShiftLeft');for(const b of[LEFT[7].el,$('tMulti')])b.setAttribute('aria-pressed',v);if(!v)cancelBuild()}
 function setAim(el){aim=el;for(const d of LEFT)if(d.build)d.el.setAttribute('aria-pressed',d.el===el);$('tools').hidden=!el||shape==='original'}
+/* In the phone layout the game reports when building starts and stops, so a refused spot keeps the structure in hand. */
+function buildState(on){dbg('build',on);building=on;if(wide&&on!==!!aim){if(!on)setMulti(false);setAim(on?{}:null)}}
+/* A structure that cannot be bought starts nothing. */
+const settle=()=>{if(wide)setTimeout(()=>{if(aim&&!building)setAim(null)},300)};
 /* The game stays in build mode until it is told otherwise, so say so whenever a build is dropped. */
 function cancelBuild(){if(!aim)return;setAim(null);tapKey('Escape','Escape')}
 function letGo(){fingers.clear();pinch=null;if(!player)return;setMulti(false);cancelBuild();for(const d of RIGHT)if(d.hold&&d.on){d.on=false;key('keyup',...d.hold)}drop()}
@@ -26,5 +30,6 @@ for(const[box,list]of[[$('left'),LEFT],[$('right'),RIGHT]])for(const d of list){
 }
 
 for(const[id,f]of[['tCancel',()=>{setMulti(false);cancelBuild()}],['tMulti',()=>setMulti(!multi)]])$(id).addEventListener('pointerdown',e=>{e.preventDefault();f()});
+$('mLog').onclick=async()=>{const b=$('mLog');if(await copyLog())b.textContent='Copied';setTimeout(()=>b.textContent='Copy Debug Log',1500)};$('report').onclick=async()=>{if(await copyLog())say('Debug log copied. Paste it in your chat.')};
 $('dot').onclick=openMenu;$('mBack').onclick=closeMenu;$('mExit').onclick=quit;
 $('mTall').onclick=()=>{tall=!tall;$('mTall').textContent=tall?'Hide Lower Panel':'Show Lower Panel';closeMenu();layout()};

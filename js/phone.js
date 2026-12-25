@@ -18,14 +18,24 @@ const PhoneLayout=(()=>{
  const isPlace=c=>c===26||c===70;
  const move=rule=>(c,b,q,n,f)=>{const o=place(b,q,c);if(!o.m)return;const m=rule(o,f);if(!m)return;return tag(c,cat([b.subarray(q,o.m0),Uint8Array.from(matrix({...o.m,...m})),b.subarray(o.m1,n)]))};
  const setLen=b=>{new DataView(b.buffer).setUint32(4,b.length,true);return b};
- /* A shape made of filled rectangles [x0,y0,x1,y1], all in one see-through colour. */
- function rects(id,list,rgba){
-  const o=bits(),T=v=>Math.round(v*20),xs=list.flatMap(a=>[a[0],a[2]]),ys=list.flatMap(a=>[a[1],a[3]]);
-  o.w(20,5);for(const v of[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)])o.w(T(v),20);
-  const h=o.out(),e=bits(),edge=(vert,d)=>{e.w(1,1);e.w(1,1);e.w(15,4);e.w(0,1);e.w(vert,1);e.w(d,17)};e.w(1,4);e.w(0,4);
-  for(const[a,b,c,d]of list){e.w(0,1);e.w(0b00101,5);e.w(20,5);e.w(T(a),20);e.w(T(b),20);e.w(1,1);edge(0,T(c-a));edge(1,T(d-b));edge(0,T(a-c));edge(1,T(b-d))}
-  e.w(0,6);return tag(32,Uint8Array.from([id&255,id>>8,...h,1,0,...rgba,0,...e.out()]));
+ /* A rounded card with a hairline edge. */
+ function card(id,[x0,y0,x1,y1],rad,fill,line){
+  const o=bits(),T=v=>Math.round(v*20),e=bits();o.w(20,5);for(const v of[x0-1,x1+1,y0-1,y1+1])o.w(T(v),20);
+  const go=(x,y)=>{e.w(3,2);e.w(15,4);e.w(1,1);e.w(T(x),17);e.w(T(y),17)},turn=(a,b,c,d)=>{e.w(2,2);e.w(15,4);for(const v of[a,b,c,d])e.w(T(v),17)},w=x1-x0-2*rad,h=y1-y0-2*rad;
+  e.w(1,4);e.w(1,4);e.w(0,1);e.w(0b01101,5);e.w(20,5);e.w(T(x0+rad),20);e.w(T(y0),20);e.w(1,1);e.w(1,1);
+  go(w,0);turn(rad,0,0,rad);go(0,h);turn(0,rad,-rad,0);go(-w,0);turn(-rad,0,0,-rad);go(0,-h);turn(0,-rad,rad,0);
+  e.w(0,6);return tag(32,Uint8Array.from([id&255,id>>8,...o.out(),1,0,...fill,1,20,0,...line,...e.out()]));
  }
+ const PANEL=[12,18,32,225],EDGE=[96,116,156,110];
+ /* Small scripts, assembled by hand. */
+ const str=t=>[0x96,t.length+2,0,0,...[...t].map(c=>c.charCodeAt(0)),0],get=n=>[...str(n),0x1c],BUILDING=[...get('_root'),...str('_building'),0x4e,0x12];
+ const script=(...a)=>tag(12,Uint8Array.from([...a.flat(),0])),show=Uint8Array.of(64,0);
+ const clip=(id,frames)=>tag(39,cat([Uint8Array.of(id&255,id>>8,frames.length&255,0),...frames.flatMap(x=>[...x,show]),Uint8Array.of(0,0)]));
+ /* Reports to the page whenever the game starts or stops building. */
+ const watcher=id=>{const tell=[...str('o'),...get('b'),0x1d,...str('pfp-idle:'),...get('b'),0x47,0x26],head=[...str('b'),...BUILDING,0x1d,...get('b'),...get('o'),0x66];
+  return clip(id,[[script(head,[0x9d,2,0,tell.length&255,tell.length>>8],tell)],[]])};
+ /* An invisible disc that makes a small structure easier to tap, switched off while building so it never blocks a spot. */
+ const halo=(id,disc)=>clip(id,[[put(1,disc),script(get('this'),str('_visible'),BUILDING,[0x4f])],[],[]]);
  const put=(depth,id)=>tag(26,Uint8Array.from([6,depth&255,depth>>8,id&255,id>>8,...matrix({sx:1,sy:1,x:0,y:0})]));
  function stage(b,w,h){const o=bits();o.w(17,5);o.w(0,17);o.w(w*20,17);o.w(0,17);o.w(h*20,17);const s=head(b);return setLen(cat([b.subarray(0,8),Uint8Array.from(o.out()),b.subarray(s-4,s),walk(b,s,b.length,c=>c===9?tag(9,Uint8Array.of(0,0,0)):undefined)]))}
  /* Structure buttons: two columns against the right edge, E columns clear of it. The buttons are 55 x 72 in the original. */
@@ -38,27 +48,52 @@ const PhoneLayout=(()=>{
  const actX=(W,E)=>W-E-10-90*AS;
  const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[200,275,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
  /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
- const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st&&y>370)||(x<st+135&&y>424)};
+ const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st+137&&y>360)};
+ /* Zoom to 300% instead of 100%, zoom faster, and let a drag move the map exactly with the finger. Same-length changes to the game's own code. */
+ const MAXZOOM=300;
+ function camera(b){
+  const find=(pat,from=0)=>{outer:for(let i=from;i<b.length-pat.length;i++){if(b[i]!==pat[0])continue;for(let k=1;k<pat.length;k++)if(pat[k]!==null&&b[i+k]!==pat[k])continue outer;return i}return-1};
+  const _=null,wheel=find([0x96,7,0,4,_,7,2,0,0,0,0x0c,0x47,0x87,1,0]);if(wheel<0)return;b[wheel+6]=3;
+  let p=wheel;for(let n=0;n<2;n++){p=find([0x96,7,0,4,_,7,100,0,0,0,0x67,0x12,0x9d,_,_,_,_,0x96,5,0,7,100,0,0,0,0x87],p+1);if(p<0||p>wheel+2000)return;for(const k of[6,21]){b[p+k]=MAXZOOM&255;b[p+k+1]=MAXZOOM>>8}}
+  const tail=[0x96,5,0,7,2,0,0,0,0x4e,0x0b,0x96,5,0,7,80,0,0,0,0x0d];p=0;
+  while((p=find(tail,p+1))>0)for(let q=p-12;q<p;q++)if(b[q]===7&&b[q+1]===200&&!b[q+2]){b[q+1]=100;b[p+9]=0x0d;b[p+14]=1}
+ }
  /* L and R are the widths to keep clear of the notch and corners. */
  function game(b,{W,L,R,E}){
-  const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={};
+  b=b.slice();camera(b);
+  const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={},parts={},at={},kind={};
   each(b,s,b.length,(c,q,n)=>{
+   if(c!==0)kind[u16(b,q)]??=c;
    if(isPlace(c)){const o=place(b,q,c);if(o.name)ids[o.name]??=o.id}
    else if(c===56){let p=q+2;for(let i=u16(b,q);i--;){const id=u16(b,p);let e=p+=2,t='';while(b[e])t+=String.fromCharCode(b[e++]);ex[id]=t;p=e+1}}
    else if(c===2||c===22||c===32||c===83){const r=rd(b,q+2),k=r.r(5),v=[r.r(k,1),r.r(k,1),r.r(k,1),r.r(k,1)].map(x=>x/20);box[u16(b,q)]=v;if(Math.abs(v[0])<1&&Math.abs(v[1]-700)<1&&Math.abs(v[2])<1&&Math.abs(v[3]-500)<1)full.add(u16(b,q))}
-   else if(c===39){const l=[];each(b,q+4,n,(c2,q2)=>{if(isPlace(c2))l.push(place(b,q2,c2).id)});if(l.length===1&&full.has(l[0]))full.add(u16(b,q))}
+   else if(c===39){const l=[];let fr=1;each(b,q+4,n,(c2,q2)=>{if(c2===1)fr++;if(isPlace(c2)){const o=place(b,q2,c2);l.push(o.id);(parts[u16(b,q)]??=[]).push({...o,fr})}});if(l.length===1&&full.has(l[0]))full.add(u16(b,q))}
   });
   const g=grid(W,L,R,E),{T,top}=g,ST=L+182,IN=ST+135;
   const order=['bRelay','bMiner','bEnergy','bStore','bRepair','bLaser','bRocket'];
-  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+L}})[o.name]||(full.has(o.id)?{sx:wide}:null));
+  /* The structure buttons share one face, in an enabled and a disabled colour. */
+  const kid=(id,fr,n=0)=>(parts[id]||[]).filter(o=>o.fr===fr&&o.id)[n]?.id,swap={},dark=new Set();
+  const GREEN=[[22,56,46,240],[52,200,150,210]],GREY=[[24,29,42,235],[70,80,104,160]];
+  for(const o of(parts[ids.mcUI]||[])){
+   if(order.includes(o.name)){
+    const face=(parts[o.id]||[]).find(p=>p.name==='bRelay')?.id,strip=(parts[o.id]||[]).find(p=>p.m&&p.m.y===50)?.id;
+    const f=[0,0,52,63];swap[kid(kid(face,1),1)]=[f,5,...GREEN];swap[kid(kid(face,2),1)]=[f,5,...GREY];const fl=(parts[face]||[]).find(p=>p.name==='mcFlash')?.id;if(fl)swap[kid(fl,1)]=[f,5,[200,40,70,255],[255,90,120,255]];
+    if(strip)swap[kid(kid(strip,1),1)]=[[1.5,0,38.5,37],3,[255,255,255,26],[255,255,255,0]];
+    for(const p of parts[o.id])if(kind[p.id]===11)dark.add(p.id);
+   }else if(ACT[o.name])for(const fr of[1,2]){const id=kid(o.id,fr);if(id)swap[id]=[[0,0,90,20],4,fr===1?PANEL:[40,52,80,240],o.name==='mcRecycle'?[255,59,105,150]:[52,200,150,150]]}
+  }
+  const mini=(parts[ids.mcMinimap]||[]).find(o=>o.name==='mcMap')?.id;swap[kid(mini,1)]=[[-85,-60,85,60],4,[7,11,20,255],[0,0,0,0]];
+  delete swap[undefined];
+  /* Black lettering would vanish on the dark buttons. */
+  const light=(q,n)=>{const r=rd(b,q+2),k=r.r(5);r.r(k);r.r(k);r.r(k);r.r(k);const m=rd(b,r.end());if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}const j=m.r(5);m.r(j);m.r(j);const o=b.slice(q,n);for(let i=m.end()+2-q;i<o.length-6;i++)if((o[i]&0xf4)===0x84){const c=i+(o[i]&8?3:1);if(!o[c]&&!o[c+1]&&!o[c+2])o.set([230,235,242],c)}return tag(11,o)};
+  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+L,y:o.m.y-6}})[o.name]||(full.has(o.id)?{sx:wide}:null));
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
    if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
-   if(o.name==='mcInfo')return{x:g.x-404};
-   return/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name)?{x:o.m.x-572+ST}:{x:o.m.x-180+IN}});
+   if(o.name==='mcInfo')return{x:g.x-404,y:0};
+   return/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name)?{x:o.m.x-570+ST,y:o.m.y-14}:{x:o.m.x-180+IN+12,y:o.m.y-9}});
   const topBar=move(o=>o.m.x===0&&!o.name?{x:-L/T,sx:W/T/700}:null);
   /* Pop-ups stop taking taps if their parts are moved one by one, so slide the whole window: this._x = off. */
-  const slide=by=>{const e=t=>[...t].map(c=>c.charCodeAt(0)),d=v=>{const u=new Uint8Array(4);new DataView(u.buffer).setInt32(0,v,true);return[...u]},push=a=>[0x96,a.length,0,...a];
-   return tag(12,Uint8Array.from([...push([0,...e('this'),0]),0x1c,...push([0,...e('_x'),0,7,...d(Math.round(by))]),0x4f,0]))};
+  const int=v=>{const u=new Uint8Array(4);new DataView(u.buffer).setInt32(0,Math.round(v),true);return[0x96,5,0,7,...u]},set=(k,v)=>[...get('this'),...str(k),...int(v),0x4f],slide=by=>script(set('_x',by));
   const shade=by=>move(o=>full.has(o.id)?{x:-by,sx:o.m.sx*wide}:null);
   const panel=move(o=>full.has(o.id)?{x:o.m.x*wide,sx:o.m.sx*wide}:{x:o.m.x+off});
   /* The tutorial's arrows and highlight boxes mark the old positions, so leave them out. */
@@ -66,12 +101,24 @@ const PhoneLayout=(()=>{
   const sprite=(q,n,f)=>tag(39,cat([b.subarray(q,q+4),walk(b,q+4,n,(c,q2,n2,fr)=>f(c,b,q2,n2,fr))]));
   /* Tell the page which panel is showing, by way of Flash's trace output. */
   const tell=f=>{const t=[...`pfp-panel:${f}\0`].map(c=>c.charCodeAt(0));return tag(12,Uint8Array.from([0x96,t.length+1,0,0,...t,0x26,0]))};
-  const BAR=60001,INFO=60002,SHOP=60003,black=[0,0,0,205];
+  /* Info notes open beside their button. */
+  const NOTE={2:0,3:2,4:1,5:4,6:3,7:5,8:6};
+  const noteAt=f=>f in NOTE?[g.x-404,Math.min(440,top+(NOTE[f]>>1)*g.step+12)]:[g.x-450,f>18?150:225];
+  /* Their arrows pointed at the old buttons. */
+  const note=move(o=>!o.id||(box[o.id]&&box[o.id][1]-box[o.id][0]<30)?{x:-3000}:null),infoId=(parts[ids.mcUI]||[]).find(o=>o.name==='mcInfo')?.id;
+  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006;
+  let placed=false,discs=false;
   return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
-   if(isPlace(c))return root(c,b,q,n);if(c!==39)return;const id=u16(b,q);
-   if(id===ids.mcUI)return cat([rects(BAR,[[0,370,ST,500],[ST,424,IN,500]],black),rects(SHOP,[[g.x-4,top-4,W,500]],[0,0,0,150]),rects(INFO,[[IN,392,IN+305,500]],black),sprite(q,n,(c2,b2,q2,n2,f)=>{
-    if(c2===1&&f===2)return cat([tell(f),put(2,SHOP),Uint8Array.of(64,0)]);
-    if(c2===1&&f===3)return cat([tell(f),tag(28,Uint8Array.of(2,0)),put(4,INFO),Uint8Array.of(64,0)]);
+   if(isPlace(c))return root(c,b,q,n);
+   if(c===1&&!placed){placed=true;return cat([watcher(WATCH),put(950,WATCH),show])}
+   if(c===11&&dark.has(u16(b,q)))return light(q,n);
+   if((c===2||c===22||c===32)&&swap[u16(b,q)])return card(u16(b,q),...swap[u16(b,q)]);
+   if(c!==39)return;const id=u16(b,q);
+   if(/^building[A-Z]/.test(ex[id]||'')){const first=discs?[]:[card(DISC,[-20,-20,20,20],19,[0,0,0,0],[0,0,0,0]),halo(HALO,DISC)];discs=true;return cat([...first,sprite(q,n,(c2,b2,q2,n2,f)=>c2===1&&f===2?cat([put(900,HALO),show]):undefined)])}
+   if(id===infoId)return sprite(q,n,(c2,b2,q2,n2,f)=>{if(isPlace(c2))return note(c2,b2,q2,n2);if(c2===1&&f>2){const[x,y]=noteAt(f-1);return cat([script(set('_x',x),set('_y',y)),show])}});
+   if(id===ids.mcUI)return cat([card(BAR,[L-2,362,IN+2,494],10,PANEL,EDGE),card(INFO,[IN+10,362,IN+314,494],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
+    if(c2===1&&f===2)return cat([tell(f),Uint8Array.of(64,0)]);
+    if(c2===1&&f===3)return cat([tell(f),put(4,INFO),Uint8Array.of(64,0)]);
     if(c2===1&&f>3)return cat([tell(f),Uint8Array.of(64,0)]);
     if(!isPlace(c2))return;const o=place(b2,q2,c2);if(f===1&&!o.name&&o.depth===3)return put(3,BAR);return ui(c2,b2,q2,n2)})]);
    if(id===ids.mcUItop)return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?topBar(c2,b2,q2,n2):undefined);

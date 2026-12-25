@@ -8,7 +8,7 @@ function screenBox(){
 }
 /* The game is 500 rows tall; give it as many columns as this screen has room for. */
 function measure(){
- const s=screenBox(),u=500/s.H,m=Math.max(s.l,s.r,8)*u,W=Math.round(Math.min(1300,Math.max(900,s.W*u))),side=Math.min(m,(W-850)/2+20);
+ const s=screenBox(),u=500/s.H,m=Math.max(s.l,s.r,8)*u,W=Math.round(Math.min(1300,Math.max(780,s.W*u))),side=Math.min(m,Math.max(8,(W-850)/2+20));
  /* The structures may use the full width unless the camera cut-out is on that side. */
  const turn=screen.orientation?.angle??window.orientation,cutRight=!s.t&&s.r>20&&(turn===270||turn===-90);
  return{W,L:side,R:side,E:cutRight?s.r*u:0};
@@ -30,7 +30,9 @@ function layout(){
  px=Math.min(0,Math.max(bw-w,px));py=Math.min(0,Math.max(bh-h,py));
  Object.assign($('clip').style,{left:px+'px',top:py+'px',width:w+'px',height:h+'px'});
  Object.assign($('mount').style,{width:w+'px',height:h*g.stage/rows+'px'});
- $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;$('tools').style.left=Math.max(l,8)+8+'px';
+ $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;
+ /* The menu button sits in the top left corner under the game's top bar, with Cancel and Multi beside it. */
+ const bar=(wide?25*(wide.W-wide.L-wide.R)/700/500:.05)*H+4;$('dot').style.top=bar+'px';Object.assign($('tools').style,{top:bar+2+'px',left:Math.max(l,46)+6+'px'});
  if(fill)return;
  const m=bx-G,v=Math.max(G,b>0?14:G),pad=(el,x,w)=>Object.assign(el.style,{left:x+'px',top:v+'px',width:w+'px',height:H-v-Math.max(v,b)+'px',gridTemplateColumns:`repeat(${w>=78?2:1},minmax(0,1fr))`});
  pad($('left'),Math.max(l,G),m-Math.max(l,G));pad($('right'),bx+bw+G,m-Math.max(r,G));

@@ -11,6 +11,7 @@ Plain scripts with no build step. They share one global scope and load in this o
 | File | What it does |
 | --- | --- |
 | `js/config.js` | Game list and shared helpers |
+| `js/debug.js` | Debug log that the player can copy |
 | `js/store.js` | Reads zips and keeps game files in IndexedDB |
 | `js/settings.js` | Screen shape and graphics settings |
 | `js/server.js` | Answers the games' requests to servers that no longer exist |

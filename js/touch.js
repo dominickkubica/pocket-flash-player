@@ -33,30 +33,30 @@ function drop(){if(!one)return;clearTimeout(one.timer);if(one.sent){if(!one.move
 const view=$('view'),stop=e=>{if(e.isTrusted&&e.pointerType!=='mouse'){e.stopPropagation();e.preventDefault();return true}return false};
 view.addEventListener('pointerdown',e=>{
  if(!stop(e))return;try{view.setPointerCapture(e.pointerId)}catch(_){}
- const p=local(e);fingers.set(e.pointerId,{...p});
+ const p=local(e);fingers.set(e.pointerId,{...p});dbg('down',Math.round(p.x)+','+Math.round(p.y),fingers.size>1?'fingers '+fingers.size:'',aim?'aiming':'');
  if(fingers.size===1){const o=one={id:e.pointerId,x0:p.x,y0:p.y,x:p.x,y:p.y,far:0,moved:false,sent:false,aim:!!aim};if(!o.aim)mouse('pointermove',o.x,o.y,false);o.timer=setTimeout(()=>{if(o.aim)mouse('pointermove',o.x,lift(o),false);else press(o)},o.aim?130:HOLD)}
  else{drop();const[a,b]=[...fingers.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2,sum:0}}
 },true);
 view.addEventListener('pointermove',e=>{
  if(!stop(e))return;const f=fingers.get(e.pointerId);if(!f)return;const q=local(e);f.x=q.x;f.y=q.y;
  if(one&&one.id===e.pointerId){one.x=f.x;one.y=f.y;one.far=Math.max(one.far,Math.hypot(f.x-one.x0,f.y-one.y0));if(one.far>7)one.moved=true;
-  if(one.moved&&!one.aim&&!one.sent){const h=shopHit(one.x0,one.y0);if(h&&!h.info){clearTimeout(one.timer);click(one.x0,one.y0);setAim({});one.aim=true;one.from=h}}
+  if(one.moved&&!one.aim&&!one.sent){const h=shopHit(one.x0,one.y0);if(h&&!h.info){clearTimeout(one.timer);click(one.x0,one.y0);(setAim({}),settle());one.aim=true;one.from=h}}
   if(one.aim){if(one.moved)mouse('pointermove',f.x,lift(one),false)}else if(one.moved||one.sent){press(one);mouse('pointermove',f.x,f.y,true)}}
  else if(pinch&&fingers.size===2){const[a,b]=[...fingers.values()],d=Math.hypot(a.x-b.x,a.y-b.y),x=(a.x+b.x)/2,y=(a.y+b.y)/2;
   if(mag>1){px+=x-pinch.x;py+=y-pinch.y;layout()}
-  pinch.sum+=d-pinch.d;while(Math.abs(pinch.sum)>=10){const s=Math.sign(pinch.sum);pinch.sum-=10*s;canvas()?.dispatchEvent(new WheelEvent('wheel',{bubbles:true,composed:true,cancelable:true,deltaY:-100*s,...client(x,y)}))}
+  pinch.sum+=d-pinch.d;while(Math.abs(pinch.sum)>=5){const s=Math.sign(pinch.sum);pinch.sum-=5*s;canvas()?.dispatchEvent(new WheelEvent('wheel',{bubbles:true,composed:true,cancelable:true,deltaY:-100*s,...client(x,y)}))}
   pinch.d=d;pinch.x=x;pinch.y=y}
 },true);
 for(const n of['pointerup','pointercancel'])view.addEventListener(n,e=>{
- if(!stop(e))return;fingers.delete(e.pointerId);if(fingers.size<2)pinch=null;
+ if(!stop(e))return;{const p=local(e);dbg(n==='pointerup'?'up':'CANCEL',Math.round(p.x)+','+Math.round(p.y))}fingers.delete(e.pointerId);if(fingers.size<2)pinch=null;
  const o=one;if(!o||o.id!==e.pointerId)return;if(n==='pointercancel')return drop();
  clearTimeout(o.timer);one=null;
- if(o.aim&&!o.moved&&shopHit(o.x,o.y)){const h=shopHit(o.x,o.y),q=h.info?fromStage(h):o;click(q.x,q.y);if(!h.info)setAim({})}
+ if(o.aim&&!o.moved&&shopHit(o.x,o.y)){const h=shopHit(o.x,o.y),q=h.info?fromStage(h):o;click(q.x,q.y);if(!h.info)(setAim({}),settle())}
  else if(o.aim){const y=lift(o),h=o.from&&shopHit(o.x,o.y);
   if(h&&h.c===o.from.c&&h.r===o.from.r)return; /* a tap on the button that slipped a little */
   if(covered(o.x,y)||shopHit(o.x,o.y)){setMulti(false);return cancelBuild()}
-  click(o.x,y);if(!multi){setAim(null);const n=++builds;setTimeout(()=>{if(!aim&&n===builds)tapKey('Escape','Escape')},160)}}
- else{if(!o.sent){const h=shopHit(o.x,o.y),a=actionHit(o.x,o.y),q=h?.info?fromStage(h):a?fromStage(a):o;click(q.x,q.y);if(a)setTimeout(leave,130)}else mouse('pointerup',o.x,o.y,false);if(!o.moved&&onBuildRow(o))setAim({})}
+  click(o.x,y);if(!multi&&!wide){setAim(null);const n=++builds;setTimeout(()=>{if(!aim&&n===builds)tapKey('Escape','Escape')},160)}}
+ else{if(!o.sent){const h=shopHit(o.x,o.y),a=actionHit(o.x,o.y),q=h?.info?fromStage(h):a?fromStage(a):o;click(q.x,q.y);if(a)setTimeout(leave,130)}else mouse('pointerup',o.x,o.y,false);if(!o.moved&&onBuildRow(o))(setAim({}),settle())}
 },true);
 for(const n of['touchstart','touchmove','touchend'])view.addEventListener(n,e=>e.preventDefault(),{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());document.addEventListener('contextmenu',e=>e.preventDefault());

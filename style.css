@@ -43,11 +43,11 @@ h3{font-size:13px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;c
 .pad button{min-height:0;min-width:0;padding:1px;font-size:10px;letter-spacing:-.01em;border-radius:9px;background:var(--card);touch-action:none;overflow:hidden}
 .pad button.down{background:var(--press)}
 .pad button[aria-pressed=true]{background:var(--hot);color:#1b0f05}
-#dot{position:absolute;left:2px;top:17%;width:44px;height:44px;min-height:0;padding:0;display:grid;place-items:center}
+#dot{position:absolute;left:4px;top:30px;width:44px;height:44px;min-height:0;padding:0;display:grid;place-items:center}
 #dot i{display:block;width:26px;height:26px;border-radius:50%;background:#0009;border:1px solid #fff6;opacity:.6}
 #dot i::before{content:"";display:block;width:10px;height:2px;margin:8px auto 0;background:#fff;box-shadow:0 4px #fff}
 #touch{position:absolute;inset:0}
-#tools{position:absolute;top:17%;display:grid;gap:10px}
+#tools{position:absolute;display:grid;gap:10px}
 #tools button{width:76px;height:44px;border-radius:12px;background:#141b2ce6;border:1px solid var(--line);font-size:15px;font-weight:600;touch-action:none}
 #tools button:active{opacity:.6}#tools [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 #tCancel{color:var(--bad)}

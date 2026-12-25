@@ -32,7 +32,8 @@
   <section class="group"><h3 id="optL">Graphics</h3><div class="card" role="radiogroup" aria-labelledby="optL">
    <button class="row" role="radio" data-gfx="fast"><span class="txt"><b>Fastest</b><small>Smoothest in big battles</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
    <button class="row" role="radio" data-gfx="balanced"><span class="txt"><b>Balanced</b><small>Sharp and quick</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
-   <button class="row" role="radio" data-gfx="sharp"><span class="txt"><b>Sharpest</b><small>Uses more battery</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button></div></section>
+   <button class="row" role="radio" data-gfx="sharp"><span class="txt"><b>Native</b><small>Your iPhone's full resolution. Uses more battery</small></span><span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 12.500l4.500 4.500L19 7.500" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button></div></section>
+  <section class="group"><h3>Help</h3><div class="card"><button id="report" class="row"><span class="txt"><b>Copy Debug Log</b><small>What happened lately, to help fix a problem</small></span></button></div></section>
   <section class="group"><h3>Progress</h3><div class="card">
    <button id="copy" class="row"><span class="tile "><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M9 9h10v11H9zM5 15V4h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><span class="txt"><b>Copy Progress</b></span></button>
    <button id="paste" class="row"><span class="tile good"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5h12v15H6zM9.500 3.500h5v3h-5zM12 10v6m-2.500-2.500L12 16l2.500-2.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg></span><span class="txt"><b>Paste Progress</b></span></button></div>
@@ -45,10 +46,11 @@
  <div id="right" class="pad" aria-label="Actions"></div>
  <button id="dot" aria-label="Menu"><i></i></button>
  <div id="tools" hidden><button id="tCancel">Cancel</button><button id="tMulti" aria-pressed="false">Multi</button></div>
- <div id="sheet" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mT"><i class="grab"></i><h2 id="mT">Paused</h2><button id="mBack" class="btn go">Resume</button><button id="mTall" class="btn">Show Lower Panel</button><button id="mExit" class="btn danger">Save and Quit</button></div></div>
+ <div id="sheet" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mT"><i class="grab"></i><h2 id="mT">Paused</h2><button id="mBack" class="btn go">Resume</button><button id="mLog" class="btn">Copy Debug Log</button><button id="mTall" class="btn">Show Lower Panel</button><button id="mExit" class="btn danger">Save and Quit</button></div></div>
  <div id="oops" hidden><div role="alertdialog" aria-labelledby="oT"><h2 id="oT">The Game Stopped</h2><p>Your saved progress is safe, but the mission you were playing starts over.</p><button id="oAgain" class="btn go">Restart Game</button><button id="oExit" class="btn">Back to Games</button></div></div>
 </section>
 <script src="js/config.js"></script>
+<script src="js/debug.js"></script>
 <script src="js/store.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/server.js"></script>
