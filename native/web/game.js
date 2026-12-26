@@ -67,7 +67,7 @@ const Game = (() => {
       const wasm = fetch('web/sim.wasm').then(r => { if (!r.ok) throw Error('web/sim.wasm is missing'); return r.arrayBuffer(); }), sounds = Swf.unzip(file, g.word).then(Sound.open);
       sim = (await WebAssembly.instantiate(await wasm)).instance.exports;
       map.hidden = box.hidden = false; phase('pictures'); mission = await Mission.open(map, file, sim, g.word); phase('screen'); await fit(true); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
-      phase('sounds'); sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui0.hidden = false; ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
+      phase('sounds'); sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui0.hidden = false; ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, fine, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
       phase('graphics'); await mission.warmUp(); phase(''); waiting(''); Crisp.opened(); list(); requestAnimationFrame(tick);
     } catch (e) { failed('The game did not load.', e); map.hidden = ui0.hidden = box.hidden = true; start(); }
   }
@@ -75,14 +75,17 @@ const Game = (() => {
   let size = '', making = null;
   async function fit() {
     const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!mission || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner();
-    return making = (async () => { await making; if (want !== size) return; mission.resize(w, h); stage = new Stage(Swf.open(PhoneLayout.game(mission.game.bytes, S.wide))); if (state === 'list') menu?.resize?.(stage); if (now) { await mission.setBackground(now.background); } mission.placeStars(); await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); })();
+    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); mission.resize(w, h); stage?.free(); stage = new Stage(Swf.open(PhoneLayout.game(mission.game.bytes, S.wide))); if (state === 'list') menu?.resize?.(stage); if (now) { await mission.setBackground(now.background); } mission.placeStars(); await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
   }
   // Turned right round the size stays the same and only the free edges move, some phones without a resize and only after a while.
   const refit = () => fit()?.catch(e => failed('The screen could not be redrawn.', e));
   addEventListener('resize', refit); window.visualViewport?.addEventListener('resize', refit); addEventListener('orientationchange', () => { refit(); setTimeout(refit, 250); });
+  /** The player's choice, or the page's own when there was no room. */
+  async function fine(sharp) { if (sharp !== undefined) { if (sharp === Resolution.on) return; Resolution.choose(sharp); } const wish = Resolution.on; Resolution.look(); await refit(); if (wish && !Resolution.on) say('This phone has no room for 4K. The picture stays as it was.'); }
+  addEventListener('error', e => { if (e.message.includes(Scene.FULL) && Resolution.lower()) fine(); });
   let losses = 0;
   map.addEventListener('webglcontextlost', e => { e.preventDefault(); graphics = false; losses++; });
-  map.addEventListener('webglcontextrestored', async () => { const mine = losses; try { await mission?.restore(now?.background); if (mine !== losses) return; graphics = true; last = 0; if (state === 'play') mission.draw(2); } catch (e) { if (mine === losses) failed('The picture could not be brought back.', e); } });
+  map.addEventListener('webglcontextrestored', async () => { const mine = losses; try { if (mission && Resolution.lost()) { const S = Screen.measure(game.rows); mission.w = Math.round(S.w * S.dpr); mission.h = Math.round(S.h * S.dpr); } await mission?.restore(now?.background); if (mine !== losses) return; await fine(); graphics = true; last = 0; if (state === 'play') mission.draw(2); } catch (e) { if (mine === losses) failed('The picture could not be brought back.', e); } });
 
   // ---- mission list ----
   function list() {
@@ -103,7 +106,7 @@ const Game = (() => {
   /** Volume and music, the same for both games. */
   const loudness = () => { const s = ui?.settings; $('mSound').hidden = !s; if (!s) return; $('mVolume').value = s.volume; $('mMusic').setAttribute('aria-checked', !!s.music); };
   const louder = change => { Object.assign(ui.settings, change); ui.applySettings(); ui.keep(); loudness(); };
-  $('mVolume').oninput = e => louder({ volume: +e.target.value }); $('mMusic').onclick = () => louder({ music: !ui.settings.music });
+  $('mFine').append(Resolution.buttons(fine)); $('mVolume').oninput = e => louder({ volume: +e.target.value }); $('mMusic').onclick = () => louder({ music: !ui.settings.music });
   $('dot').onclick = () => sheet(true); $('sheet').onclick = e => { if (e.target === $('sheet')) sheet(false); }; $('mBack').onclick = () => sheet(false); $('mExit').onclick = leave;
   $('mLog').onclick = async () => { const S = Screen.now, t = JSON.stringify({ state, now, size: S, errors, hud: state === 'play' ? ui.rules.hud() : undefined }, null, 1); try { await navigator.clipboard.writeText(t); say('Copied.'); } catch { say('Copying is not allowed here.'); } };
   const errors = []; addEventListener('error', e => errors.push(e.message)); addEventListener('unhandledrejection', e => errors.push(String(e.reason?.message || e.reason)));
@@ -137,6 +140,6 @@ const Game = (() => {
   document.addEventListener('visibilitychange', () => { last = 0; if (document.hidden) { if (state === 'play' && ui && !ui.window) sheet(true); } else stayAwake(); });
 
   if (!inside && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
-  takeOld(); const wanted = GAMES.find(g => g.id === inside); if (wanted) load(wanted); else start();
+  Resolution.open(); Resolution.look(); takeOld(); const wanted = GAMES.find(g => g.id === inside); if (wanted) load(wanted); else start();
   return { begin, get state() { return state; }, get now() { return now; }, get parts() { return { sim, mission, ui, sound, level, menu }; }, get running() { return running(); }, stop() { held = true; }, step, pictures: () => { ui.frame(0); mission.draw(2); } };
 })();

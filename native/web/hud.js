@@ -11,7 +11,7 @@ class Hud {
   }
   /** Forgets all about the last mission. `m`: the new one, from Level.start. */
   restart(m) {
-    if (m) this.level = 100 + m.id; const L = this.level; this.shift = false; this.stopCarry(); this.touch.reset(); this.can = m?.can;
+    if (m) this.level = 100 + m.id; this.rules.hair(Screen.now?.fine || 1); const L = this.level; this.shift = false; this.stopCarry(); this.touch.reset(); this.can = m?.can;
     Object.assign(this, { steps: 0, clock: 0, chosen: 0, about: null, carrying: null, multi: false, wave: -1, window: '', sold: { t: -1e9 }, warnings: [], flash: new Map(), often: 1, seen: null, alert: 0, asked: '', told: 0, fell: 0, hud: this.rules.hud(), was: 'space' });
     // What each part of the original's screen shows, by the names it has there.
     const goal = L < 3 ? 4 : L === 11 ? 3 : (L > 7 && L < 11) || L === 13 || L === 103 || L === 106 || L === 109 ? 2 : 1;
@@ -27,7 +27,7 @@ class Hud {
   async layout(stage) {
     if (stage) this.stage = stage; const at = this.at = {}; for (const c of this.stage.children(Stage.ROOT, { frame: 2 })) at[c.name] = c; await this.stage.ready(at.mcUI.id, at.mcUItop.id, at.mcMinimap.id, at.mcGraph.id, Hud.NOTE, Hud.WARN, Hud.END, Hud.SETUP);
     const S = Screen.now; for (const [k, v] of Object.entries({ left: Math.max(S.l, 8), right: 8, low: 6, top: 0, bar: 30, cards: 110, cell: 90, wide: 70, across: S.w })) this.root.style.setProperty('--' + k, v.toFixed(1) + 'px');
-    this.rules.hair(S.dpr); this.camera.changed = true; this.build(); this.frame(0);
+    this.rules.hair(S.fine); this.camera.changed = true; this.build(); this.frame(0);
   }
   build() {
     this.pieces = null; const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
@@ -153,7 +153,7 @@ class Hud {
       case 'sell': spend(); this.closeNote(); this.rules.sell(s.slot); this.select(0); this.refresh(); break;
       case 'ask': click(); this.ask(this.asked === v ? '' : v); break; case 'no': click(); this.ask(''); break;
       case 'yes': click(); this.leave(v); break; case 'setup': click(); this.ask(''); this.stopCarry(); this.setup(); break; case 'done': click(); this.closeWindow(); break;
-      case 'shut': click(); this.remind(this.told, true); break; case 'open': click(); this.remind(this.told); break; case 'option': click(); this.settings[v] = !this.settings[v]; this.optionLook(); this.applySettings(); this.keep(); break; case 'first': this.first.act(this, b); break;
+      case 'shut': click(); this.remind(this.told, true); break; case 'open': click(); this.remind(this.told); break; case 'fine': click(); this.options.fine?.(b.dataset.fine === '4K'); break; case 'option': click(); this.settings[v] = !this.settings[v]; this.optionLook(); this.applySettings(); this.keep(); break; case 'first': this.first.act(this, b); break;
     }
   }
   leave(v) { this.closeWindow(); this.stopCarry(); v === 'quit' ? this.options.quit?.() : v === 'next' ? this.options.next?.() : this.options.restart?.(v === 'same'); }
@@ -243,6 +243,8 @@ class Hud {
   setup() {
     const T = id => this.own.lines(id)[0].map(r => r.text).join(''), s = this.openWindow('setup', Hud.SETUP, 'options', { kids: { mcUP: { frame: 3 }, mcEL: {}, mcSM: {}, mcSL: {}, 20: {}, 24: {} } }, () => this.setup()); s.press(5, { act: 'done' }, 'OK');
     for (const [k, path, id] of Hud.OPTIONS) { const b = s.press(path, { act: 'option', v: k, fixed: 1 }, T(id)); b.setAttribute('role', 'switch'); } this.optionLook();
+    // Ours, in the free corner of the window beside its OK: how finely everything is drawn.
+    const ok = s.rect('w.5'), row = document.createElement('div'); row.className = 'fine-row'; row.innerHTML = '<b>Resolution</b>'; row.append(Resolution.buttons()); row.where = [s.rect('w.mcUP')[0], ok[1] - 12, ok[0] - 12, ok[3] - 3]; row.least = 0; s.buttons.push(row); this.root.append(row); s.place(row);
   }
   optionLook() { for (const [k, path] of Hud.OPTIONS) { this.shade.set('w.' + path, { frame: this.settings[k] ? 2 : 1 }); this.shade.buttons.find(b => b.dataset.v === k).ariaChecked = String(!!this.settings[k]); } }
   applySettings() { if (!this.settings) return; const { smooth, lines, lasers, stars, clear, volume, music } = this.settings; this.options.sound?.setVolume(volume); this.options.sound?.setMusic(music); this.camera.smooth = smooth; this.camera.starsMove = stars; this.camera.changed = true; this.rules.option(0, !lines); this.rules.option(1, !lasers); this.rules.option(2, clear); }

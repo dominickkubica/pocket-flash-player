@@ -96,7 +96,7 @@ const Crisp = (() => {
   async function get(id, image) {
     if (Crisp.on === undefined) { Crisp.on = tries.n < 2; if (Crisp.on) tries.n++; } if (!Crisp.on) return null;
     await read0();
-    if (!have.has(id)) { if (image) { missing.set(id, image); if (!shown.has(id)) shown.set(id, []); shown.get(id).push(image); } return null; }
+    if (!have.has(id)) { if (image) { if (!missing.has(id)) missing.set(id, image); if (!shown.has(id)) shown.set(id, []); shown.get(id).push(image); } return null; }
     if (!made.has(id)) made.set(id, decode(have.get(id))); return made.get(id);
   }
   return { get, sharpen, finish, opened, on: undefined, left: () => missing.size };

@@ -134,6 +134,8 @@ class Stage {
       g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in'; g.drawImage(a, 0, 0); X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha = 1; X.globalCompositeOperation = 'source-over'; X.drawImage(o, r[0], r[1], r[2] - r[0], r[3] - r[1], r[0], r[1], r[2] - r[0], r[3] - r[1]); if (!this.spare.has(size)) { this.spare.clear(); this.spare.set(size, []); } this.spare.get(size).push(o); masks.back(X);
     } }); return g;
   }
+  /** Gives the memory of its sheets back at once. */
+  free() { for (const c of [...this.spare.values()].flat().concat([...this.shapes.values()])) c.width = c.height = 0; this.spare.clear(); this.shapes.clear(); }
   static scaled(effects, one) { return (effects || []).map(e => ({ ...e, bx: (e.bx - 1) * one + 1, by: (e.by - 1) * one + 1, distance: (e.distance || 0) * one })); }
   /** A box with the full reach of soft light around it. */
   static spread([l, t, r, u], list) {
@@ -197,7 +199,7 @@ class Stage {
       };
       const own = fill && this.images.get(fill.bitmap); if (own?.icon) { x.save(); x.clip(path, 'evenodd'); if (fill.m) x.transform(...fill.m); if (tint) x.globalAlpha = Math.max(0, Math.min(1, tint.m[3])); Icons.paint(x, own.icon, own.width); x.restore(); continue; }
       if (fill) { const st = style(fill); if (!st) continue; x.fillStyle = st; if (fill.bitmap !== undefined) { x.imageSmoothingEnabled = fill.smooth; x.imageSmoothingQuality = 'low'; } if (!fill.m) x.fill(path, 'evenodd'); else { x.save(); x.clip(path, 'evenodd'); x.transform(...fill.m); const k = fill.m, d = k[0] * k[3] - k[1] * k[2]; if (Math.abs(d) < 1e-12) { x.restore(); continue; } x.restore(); this.through(x, path, fill.m, M, st); } }
-      else { x.strokeStyle = line.fill ? style(line.fill) : Stage.css(line.colour, tint); x.lineWidth = Math.max(line.width, 20 / size); x.lineCap = ['round', 'butt', 'square'][line.cap || 0]; x.lineJoin = ['round', 'bevel', 'miter'][line.join || 0]; x.miterLimit = 3; x.stroke(path); }
+      else { x.strokeStyle = line.fill ? style(line.fill) : Stage.css(line.colour, tint); x.lineWidth = Math.max(line.width, 20 * (Screen.now?.fine || 1) / size); x.lineCap = ['round', 'butt', 'square'][line.cap || 0]; x.lineJoin = ['round', 'bevel', 'miter'][line.join || 0]; x.miterLimit = 3; x.stroke(path); }
     }
   }
   /** Fills `path` (in the space of M) with a style that has its own matrix. */

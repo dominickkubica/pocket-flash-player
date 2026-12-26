@@ -11,11 +11,11 @@ class Mission {
   /** The buffer shared with the rules. Ask again after every call: growing memory makes old views useless. */
   numbers() { return new Float64Array(this.sim.memory.buffer, this.sim.buffer(), 65536); }
   /** Screen size in pixels. The game's 500 rows fill the shorter side. */
-  resize(w, h) { this.w = w; this.h = h; this.unit = Math.min(w, h) / 500; this.wide = w / this.unit / 700; this.high = h / this.unit / 500; this.view.resize(w, h); this.drawSheet(); }
+  resize(w, h) { this.w = w; this.h = h; this.unit = Math.min(w, h) / 500; this.wide = w / this.unit / 700; this.high = h / this.unit / 500; this.view.resize(w, h); this.drawSheet(); const { gl } = this.view, e = gl.getError(); if (e === gl.OUT_OF_MEMORY || gl.drawingBufferWidth < w || gl.drawingBufferHeight < h) throw Error('no room for the picture'); }
   drawSheet() {
     const k = this.unit, { gl } = this.view, width = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     // Twice the size it is shown at, so turned pieces stay sharp.
-    const table = Art.pack(this.art.pieces, this.images, k * 2, width, 2, (height, strips) => { this.sheetSize = [width, height]; this.view.setSheet(width, height, strips); });
+    const table = Art.pack(this.art.pieces, this.images, k * 2, width, 2 * (Screen.now?.fine || 1), (height, strips) => { if (height > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw Error('the picture sheet is too large'); this.sheetSize = [width, height]; this.view.setSheet(width, height, strips); });
     if (table.length !== this.sim.sheet_size() * 8) throw Error(`sheet has ${table.length / 8} pieces, the rules want ${this.sim.sheet_size()}`);
     this.view.setGlows(this.art.glows.map(i => table.slice(i * 8, i * 8 + 8))); this.numbers().set(table); this.sim.set_sheet(); this.numbers().set(this.art.centres.flat()); this.sim.set_parts(this.art.centres.length);
   }

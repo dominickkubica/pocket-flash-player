@@ -1,12 +1,14 @@
 // The screen always lies on its side; upright, everything is turned. `Screen` knows its size and the edges to keep free. `Scene` shows parts of the game's own interface on it and redraws only what changed.
 'use strict';
 const Screen = {
-  /** In CSS pixels: w, h of the lying screen, l r b what the phone keeps free, turned. `wide`: the stage as version 15 lays it out, 500 rows tall. x, y: pixels per unit of the stage; `rows` is the full height of the original's stage. */
+  /** Pixels to draw along the long side, if that is more than the phone has. */
+  sharp: 0,
+  /** In CSS pixels: w, h of the lying screen, l r b what the phone keeps free, turned. `wide`: the stage as version 15 lays it out, 500 rows tall. x, y: pixels per unit of the stage; `fine`: drawn pixels per pixel of the phone, the least width of a line. `rows` is the full height of the original's stage. */
   measure(rows = 725) {
     let p = Screen.probe; if (!p) { p = Screen.probe = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(p); }
     const c = getComputedStyle(p), [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(c['padding' + k])), vw = innerWidth, gap = screen.height - innerHeight; let vh = innerHeight; if (navigator.standalone && vh > vw && gap > 0 && gap <= top + 2) vh = screen.height;
-    const turned = vh > vw, s = { vw, vh, turned, w: turned ? vh : vw, h: turned ? vw : vh, l: turned ? top : left, r: turned ? bottom : right, b: turned ? 0 : bottom, dpr: devicePixelRatio }, u = 500 / s.h, m = Math.max(s.l, s.r, 8) * u, W = Math.round(Math.min(1300, Math.max(780, s.w * u))), side = Math.min(m, Math.max(8, (W - 850) / 2 + 20)), angle = screen.orientation?.angle ?? window.orientation;
-    s.wide = { W, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; return s;
+    const turned = vh > vw, s = { vw, vh, turned, w: turned ? vh : vw, h: turned ? vw : vh, l: turned ? top : left, r: turned ? bottom : right, b: turned ? 0 : bottom, dpr: Math.max(devicePixelRatio, (Screen.sharp || 0) / Math.max(vw, vh)) }, u = 500 / s.h, m = Math.max(s.l, s.r, 8) * u, W = Math.round(Math.min(1300, Math.max(780, s.w * u))), side = Math.min(m, Math.max(8, (W - 850) / 2 + 20)), angle = screen.orientation?.angle ?? window.orientation;
+    s.wide = { W, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; s.fine = s.dpr / devicePixelRatio; return s;
   },
   /** Turns the box that holds everything. */
   turn(box, s) { Object.assign(box.style, { width: s.w + 'px', height: s.h + 'px', transform: s.turned ? `translateX(${s.vw}px) rotate(90deg)` : 'none' }); },
@@ -25,7 +27,7 @@ class Scene {
   resize(s = Screen.now) {
     // In whole CSS pixels, or the browser would stretch it a little.
     const [x, y, w, h] = this.area, c = this.canvas, d = Number.isInteger(s.dpr) ? s.dpr : 1, l = this.l = Math.floor(x * s.x / d) * d, t = this.t = Math.floor(y * s.y / d) * d; this.s = s; c.width = Math.ceil((x + w) * s.x / d) * d - l; c.height = Math.ceil((y + h) * s.y / d) * d - t;
-    c.style.cssText = `position:absolute;pointer-events:none;left:${l / s.dpr}px;top:${t / s.dpr}px;width:${c.width / s.dpr}px;height:${c.height / s.dpr}px`; this.x = c.getContext('2d'); this.all(); for (const b of this.buttons) this.place(b);
+    c.style.cssText = `position:absolute;pointer-events:none;left:${l / s.dpr}px;top:${t / s.dpr}px;width:${c.width / s.dpr}px;height:${c.height / s.dpr}px`; this.x = c.getContext('2d'); if (!this.x) throw Error(Scene.FULL); this.all(); for (const b of this.buttons) this.place(b);
   }
   all() { this.dirty = [[0, 0, this.canvas.width, this.canvas.height]]; }
   /** Puts a clip on it: a name, the number of the clip, its place on the stage and its state. Later ones lie on top. */
@@ -64,3 +66,5 @@ class Scene {
   drop() { this.clear(); this.dirty = []; this.canvas.width = this.canvas.height = 0; this.canvas.remove(); }
   clear() { for (const b of this.buttons) b.remove(); this.buttons = []; this.items = []; this.all(); }
 }
+/** What a phone without room for another canvas ends in. */
+Scene.FULL = 'no room for a canvas';

@@ -28,3 +28,8 @@ html,body{margin:0;height:100%;background:#000;-webkit-text-size-adjust:100%;-we
 #play .btn{height:52px;padding:0 20px;border-radius:12px;font-weight:600;background:#141b2c;color:#6b9ff5;display:flex;align-items:center;justify-content:center;transition:opacity .12s,transform .12s}#play .btn:active{opacity:.6;transform:scale(.98)}
 #play .btn.go{background:#3b7ded;color:#fff}#play .btn.danger{background:none;border:1px solid #ff3b69;color:#ff3b69}
 @media (prefers-reduced-motion:reduce){#play *{transition:none!important;animation:none!important}}
+/* Original or 4K: in the page's own sheet, and in the free corner of The Space Game's Setup window. */
+#mFine{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600}.sheet{gap:8px}
+.fine{display:flex}#play .fine button{min-width:84px;height:44px;padding:0 14px;border:1px solid #28334a;background:#141b2c;color:#a9b4c8;font-weight:600}#play .fine button:first-child{border-radius:12px 0 0 12px}#play .fine button:last-child{border-radius:0 12px 12px 0;border-left:0}
+#play .fine button[aria-checked=true]{background:#3b7ded;border-color:#3b7ded;color:#fff}
+.fine-row{display:flex;flex-direction:column;justify-content:space-between}.fine-row b{color:#ff0;font:700 11.5px/1 "Trebuchet MS",-apple-system,system-ui,sans-serif}#play .fine-row .fine button{height:44px;min-width:72px;padding:0 8px;font-size:14px}
