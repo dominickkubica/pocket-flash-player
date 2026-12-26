@@ -62,27 +62,42 @@ const Crisp = (() => {
   }
   const sharpen = (id, im, points) => { const { w } = Icons.ALL.get(id); return lit(im, w, (x, n) => { x.scale(n / im.width, n / im.width); Icons.outline(x, id, im.width); }, Math.max(4, 2 * Math.round(points / w / 2)), w === 15 ? { hold: .7, soft: .13 } : {}); };
 
-  // ---- all of them, once: made by a few workers, kept on the phone and only read the next time ----
+  // ---- all of them: the game opens with what is kept on the phone; what is missing is made later, in the menu, a few at a time ----
   const LOOK = 2; // Raise it when the pictures change: then every phone makes them anew.
-  const NAME = 'structures'; let made, kept, waiting = [], timer;
+  const NAME = 'structures', BATCH = 24, missing = new Map(), shown = new Map(); let made = new Map(), have, kept, busy = false;
   const decode = async bytes => { try { return await createImageBitmap(new Blob([bytes], { type: 'image/png' })); } catch { return null; } };
+  /** Never holds up the game: a phone that does not answer in time counts as having none. */
+  const read0 = () => kept ||= Promise.race([Store.file(NAME).catch(() => null), new Promise(ok => setTimeout(ok, 3000))]).then(k => { have = k?.look === LOOK ? k.pictures : new Map(); });
+  /** Tries that the phone cut short, by closing the page: after two of them the game's own pictures are used. */
+  const tries = { get n() { const t = Store.get('icons-tries'); return t?.look === LOOK ? t.n : 0; }, set n(n) { Store.set('icons-tries', { look: LOOK, n }); } };
+  const opened = () => { if (Crisp.on) tries.n = 0; };
   /** Finished structures get all the points a close look needs, the short building steps between them half as many. */
   const points = id => Icons.ALL.get(id).last ? 224 : 112;
-  async function work(jobs) {
-    const got = new Map(), pool = Math.min(jobs.length, 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)); let next = 0;
-    await Promise.all(Array.from({ length: pool }, () => new Promise(done => {
-      let w, clock; const end = () => { clearTimeout(clock); w?.terminate(); done(); };
-      const more = async () => { clearTimeout(clock); if (next >= jobs.length) return end(); const n = next++, [id, image] = jobs[n]; clock = setTimeout(end, 15000); try { const copy = await createImageBitmap(image); w.postMessage([n, id, copy, points(id)], [copy]); } catch { end(); } };
-      try { w = new Worker('web/crisp-worker.js'); w.onerror = end; w.onmessage = ({ data: [n, bytes] }) => { if (bytes) got.set(jobs[n][0], bytes); more(); }; more(); } catch { end(); }
-    })));
-    return got;
+  /** One worker makes these, one after the other. Gives what it made. */
+  const work = jobs => new Promise(done => {
+    const got = new Map(); let w, clock, next = 0; const end = () => { clearTimeout(clock); w?.terminate(); done(got); };
+    const more = async () => { clearTimeout(clock); if (next >= jobs.length) return end(); const n = next++, [id, image] = jobs[n]; clock = setTimeout(end, 15000); try { const copy = await createImageBitmap(image); w.postMessage([n, id, copy, points(id)], [copy]); } catch { end(); } };
+    try { w = new Worker('web/crisp-worker.js'); w.onerror = end; w.onmessage = ({ data: [n, bytes] }) => { if (bytes) got.set(jobs[n][0], bytes); more(); }; more(); } catch { end(); }
+  });
+  /** Makes what is missing while `free()` holds and keeps it after every few. True if new pictures are ready to be shown. */
+  async function finish(free) {
+    if (busy || !have || !Crisp.on || !missing.size) return false; busy = true; let any = false;
+    try {
+      while (missing.size && free() && tries.n < 2) {
+        tries.n++; const jobs = [...missing].slice(0, BATCH), got = await work(jobs); if (!got.size) break; // the count stays: this phone cannot do it
+        for (const [id, bytes] of got) { have.set(id, bytes); missing.delete(id); } any = true; tries.n = 0;
+        await Store.keep(NAME, { look: LOOK, pictures: have }).catch(() => {});
+        for (const [id] of got) { made.delete(id); const icon = await get(id, null); if (icon) for (const image of shown.get(id) || []) image.icon = icon; shown.delete(id); }
+      }
+    } finally { busy = false; }
+    return any;
   }
-  async function flush() {
-    const jobs = waiting; waiting = []; kept ||= Store.file(NAME).catch(() => null).then(k => k?.look === LOOK ? k.pictures : new Map());
-    const have = await kept, todo = jobs.filter(([id]) => !have.has(id)); if (todo.length) { for (const [id, bytes] of await work(todo)) have.set(id, bytes); Store.keep(NAME, { look: LOOK, pictures: have }).catch(() => {}); }
-    for (const [id, , ok] of jobs) ok(have.has(id) ? await decode(have.get(id)) : null);
+  /** The sharp picture for structure picture `id` if it is ready, or null: then the game's own is shown. */
+  async function get(id, image) {
+    if (Crisp.on === undefined) { Crisp.on = tries.n < 2; if (Crisp.on) tries.n++; } if (!Crisp.on) return null;
+    await read0();
+    if (!have.has(id)) { if (image) { missing.set(id, image); if (!shown.has(id)) shown.set(id, []); shown.get(id).push(image); } return null; }
+    if (!made.has(id)) made.set(id, decode(have.get(id))); return made.get(id);
   }
-  /** The sharp picture for structure picture `id`, or null: then the game's own is shown. */
-  function get(id, image) { made ||= new Map(); if (!made.has(id)) made.set(id, new Promise(ok => { waiting.push([id, image, ok]); clearTimeout(timer); timer = setTimeout(flush, 30); }).catch(() => null)); return made.get(id); }
-  return { get, sharpen };
+  return { get, sharpen, finish, opened, on: undefined, left: () => missing.size };
 })();

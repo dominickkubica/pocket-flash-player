@@ -16,6 +16,8 @@ const Game = (() => {
   // ---- small windows of the page itself ----
   const say = t => { const e = $('say'); e.textContent = t; e.hidden = !t; clearTimeout(say.timer); if (t) say.timer = setTimeout(() => { e.hidden = true; }, 7000); };
   const waiting = t => { const e = $('wait'); e.textContent = t; e.hidden = !t; };
+  /** What loading is doing; shown if it takes long, so that a picture of the screen tells where it hangs. */
+  let clock; const phase = t => { clearTimeout(clock); waiting('Loading'); if (t) clock = setTimeout(() => { if (state === 'load') waiting('Loading: ' + t); }, 5000); };
   const failed = (what, e) => { console.error(e); waiting(''); say(`${what} (${e?.message || e})`); };
   const progress = g => ({ ...g.fresh, ...Store.get(KEYS.progress(g), {}) });
 
@@ -59,14 +61,14 @@ const Game = (() => {
 
   // ---- loading a game ----
   async function load(g) {
-    state = 'load'; game = g; say(''); waiting('Loading'); size = ''; making = mission = ui = null; // nothing of an attempt that failed
+    state = 'load'; game = g; say(''); phase('game file'); size = ''; making = mission = ui = null; // nothing of an attempt that failed
     try {
       const file = await Store.file(g.word) || await Store.earlier(g.earlier); if (!file) { waiting(''); return start(); }
       const wasm = fetch('web/sim.wasm').then(r => { if (!r.ok) throw Error('web/sim.wasm is missing'); return r.arrayBuffer(); }), sounds = Swf.unzip(file, g.word).then(Sound.open);
       sim = (await WebAssembly.instantiate(await wasm)).instance.exports;
-      map.hidden = box.hidden = false; mission = await Mission.open(map, file, sim, g.word); await fit(true); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
-      sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui0.hidden = false; ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
-      await mission.warmUp(); waiting(''); list(); requestAnimationFrame(tick);
+      map.hidden = box.hidden = false; phase('pictures'); mission = await Mission.open(map, file, sim, g.word); phase('screen'); await fit(true); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
+      phase('sounds'); sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui0.hidden = false; ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
+      phase('graphics'); await mission.warmUp(); phase(''); waiting(''); Crisp.opened(); list(); requestAnimationFrame(tick);
     } catch (e) { failed('The game did not load.', e); map.hidden = ui0.hidden = box.hidden = true; start(); }
   }
   /** The map covers the screen; the newest size wins if the phone is turned again while a size is being made. */
@@ -86,6 +88,13 @@ const Game = (() => {
   function list() {
     state = 'list'; now = null; map.hidden = ui0.hidden = true; sound.menu(); page.hidden = true; menu0.hidden = false; menu0.replaceChildren(); menu0.className = ''; corner(); const root = document.createElement('div'); menu0.append(root);
     menu = new game.Menu(root, game.drawn ? stage : mission.game, { progress: progress(game), start: (id, difficulty) => begin(id, difficulty), back: leave, click: () => sound.button('buttonClick'), over: () => sound.button('buttonOver'), sound });
+    setTimeout(sharper, 1500);
+  }
+  /** In the menu, never during a mission: makes the sharp structures that are missing and then draws the sheet with them. */
+  let fresh = false;
+  async function sharper() {
+    if (state !== 'list') return; if (await Crisp.finish(() => state === 'list')) fresh = true;
+    if (fresh && state === 'list') { fresh = false; size = ''; refit(); }
   }
 
   // ---- the round button in the corner, and what it opens ----
