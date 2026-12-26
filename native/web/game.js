@@ -95,19 +95,20 @@ const Game = (() => {
   /** The map covers the screen; the newest size wins if the phone is turned again while a size is being made. */
   let size = '', making = null, drawn = '';
   async function fit() {
-    const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!bytes || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner();
-    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); const same = drawn === [w, h, S.fine].join(); if (mission && !same) { drawn = ''; mission.resize(w, h); drawn = [w, h, S.fine].join(); } if (staged !== want) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = want; if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (!same) { if (now) await mission.setBackground(now.background); mission.placeStars(); } await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
+    const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!bytes || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner(); if (staged && staged === alike(S) && (!mission || drawn === [w, h, S.fine].join())) return making;
+    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); const same = drawn === [w, h, S.fine].join(); if (mission && !same) { drawn = ''; mission.resize(w, h); drawn = [w, h, S.fine].join(); } if (staged !== alike(S)) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = alike(S); if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (!same) { if (now) await mission.setBackground(now.background); mission.placeStars(); } await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
   }
   // Turned right round the size stays the same and only the free edges move, some phones without a resize and only after a while.
   const refit = () => fit()?.catch(e => failed('The screen could not be redrawn.', e));
-  /** While a phone turns it reports several sizes in between. The picture is covered at once, made only for the last size, and then comes back: no flashes. */
-  let settling = 0, covered = 0;
-  const settle = (wait, cover) => {
-    clearTimeout(settling); if (cover && bytes) { covered ||= performance.now(); box.classList.add('turning'); }
-    settling = setTimeout(async () => { const mine = settling; await refit(); if (mine !== settling) return; covered = 0; requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === settling) box.classList.remove('turning'); })); }, wait);
+/** The game is as large lying as upright, so a turning phone only needs its box turned, at once and with nothing drawn anew. Sizes in between are shown by stretching the box; the real work waits until the phone has settled, and only a really different size is worth hiding for. */
+  let settling = 0;
+  const alike = S => [S.w, S.h, S.dpr, S.l, JSON.stringify(S.wide)].join();
+  const changed = () => {
+    const S = Screen.measure(game?.rows), O = Screen.now; if (!O || !bytes) return void refit();
+    if (S.vw !== O.vw || S.vh !== O.vh) { size = ''; Screen.now = { ...O, vw: S.vw, vh: S.vh, turned: S.turned }; Screen.turn(box, S, O); }
+    clearTimeout(settling); settling = setTimeout(async () => { const mine = settling, S = Screen.measure(game?.rows), O = Screen.now, heavy = S.w !== O.w || S.h !== O.h; if (heavy) box.classList.add('turning'); await refit(); if (mine === settling) requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('turning'))); }, 300);
   };
-  const changed = () => { const S = Screen.measure(game?.rows), O = Screen.now; if (O && JSON.stringify(S) === JSON.stringify(O)) return covered ? settle(120, true) : undefined; settle(120, !O || S.vw !== O.vw || S.vh !== O.vh); };
-  addEventListener('resize', changed); window.visualViewport?.addEventListener('resize', changed); addEventListener('orientationchange', () => settle(300, true));
+  addEventListener('resize', changed); window.visualViewport?.addEventListener('resize', changed); addEventListener('orientationchange', () => { changed(); setTimeout(changed, 600); });
   /** The player's choice, or the page's own when there was no room. */
   async function fine(sharp) { if (sharp !== undefined) { if (sharp === Resolution.on) return; Resolution.choose(sharp); } const wish = Resolution.on; Resolution.look(); await refit(); if (wish && !Resolution.on) say('This phone has no room for 4K. The picture stays as it was.'); }
   addEventListener('error', e => { if (e.message.includes(Scene.FULL) && Resolution.lower()) fine(); });

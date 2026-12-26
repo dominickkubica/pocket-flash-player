@@ -14,7 +14,7 @@ function measure(){
  /* The structures may use the full width unless the camera cut-out is on that side. */
  const turn=screen.orientation?.angle??window.orientation,cutRight=!s.t&&s.r>20&&(turn===270||turn===-90);
  /* iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The bar stays at the edge, but the structures begin a little lower, so that a tap just under its buttons counts too. */
- return{W,P:!s.t&&navigator.maxTouchPoints?Math.round(80*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
+ return{W,P:navigator.maxTouchPoints?Math.round(80*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
 }
 /* A touch point in the game's 500-row space, against the structure buttons. */
 const toStage=(x,y)=>[(x-view.offsetLeft)/view.offsetWidth*wide.W,(y-view.offsetTop)/view.offsetHeight*500,wide];
@@ -51,6 +51,4 @@ const client=(x,y)=>turned?{clientX:innerWidth-y,clientY:x}:{clientX:x,clientY:y
 function onBuildRow(o){const v=$('view');
  if(wide){const h=shopHit(o.x,o.y);return!!h&&!h.info}
  const x=(o.x-v.offsetLeft-px)/(v.offsetWidth*mag)*700,y=(o.y-v.offsetTop-py)/(v.offsetHeight*mag)*(tall?GAMES[current].tall:GAMES[current].rows);return x>185&&x<568&&y>424&&y<475}
-addEventListener('resize',layout);visualViewport?.addEventListener('resize',layout);
-/* While the phone turns it reports sizes in between: the picture is away until the last one, or it flashes. */
-let turnTimer=0;addEventListener('orientationchange',()=>{const c=$('play').classList;c.add('turning');clearTimeout(turnTimer);turnTimer=setTimeout(()=>{layout();requestAnimationFrame(()=>requestAnimationFrame(()=>c.remove('turning')))},380)});
+addEventListener('resize',layout);visualViewport?.addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));

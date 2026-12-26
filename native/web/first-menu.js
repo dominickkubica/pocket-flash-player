@@ -6,11 +6,10 @@ class FirstMenu {
     Object.assign(this, { root, stage, start, sound: click, over, progress, words: Words.open(stage.game) }); this.done = Math.min(9, progress.mC | 0); this.frame = 0; this.time = 0;
     this.page = FirstMenu.last ?? 4; this.sheet = 1; root.replaceChildren(); this.build();
   }
-  build() {
-    this.waiting = false;
-    this.still(); this.film = null; this.scene?.drop(); this.root.replaceChildren(); this.root.hidden = false; const s = this.scene = new Scene(this.root, this.stage, [0, 0, Screen.now.wide.W, 500]), on = this.root;
+  build(keep = false) {
+    this.waiting = false; if (!keep) { this.still(); this.film = null; } this.scene?.drop(); this.root.replaceChildren(); this.root.hidden = false; const s = this.scene = new Scene(this.root, this.stage, [0, 0, Screen.now.wide.W, 500]), on = this.root;
     on.onpointerdown = e => this.down(e); on.onpointermove = e => this.move(e); on.onpointerup = e => this.up(e); on.onpointercancel = () => this.press(null); on.onclick = e => { if (!e.detail) this.click(e.target.closest('button')); };
-    this.ready = this.stage.ready(FirstMenu.CLIP).then(() => { if (this.scene === s) this.show(); });
+    this.ready = this.stage.ready(FirstMenu.CLIP).then(() => { if (this.scene === s) this.show(this.page, this.sheet, keep); });
   }
   /** Lists what can be pressed: [path of its picture, data, name]. */
   parts() {
@@ -19,16 +18,16 @@ class FirstMenu {
     if (this.page === 0) for (let i = 1; i < 10; i++) tabs.push([`${m}4.mission${i}`, { level: 100 + i }, T(689 + i * 3)]);
     return tabs.concat((p.levels || []).map(([depth, level, name]) => [m + depth, level > 0 ? { level } : { sheet: -level }, T(name)]));
   }
-  show(page = this.page, sheet = 1) {
-    const s = this.scene, info = {}; this.page = page; this.sheet = sheet; s.clear(); this.held = null; this.frame = 0; const p = FirstMenu.FRAMES[page], kids = {};
+  show(page = this.page, sheet = 1, keep = false) {
+    const s = this.scene, info = {}; this.page = page; this.sheet = sheet; s.clear(); this.held = null; if (!keep) this.frame = 0; const p = FirstMenu.FRAMES[page], kids = {};
     if (page === 0) { for (let i = 1; i < 10; i++) info['mission' + i] = { frame: i <= this.done ? 3 : i === this.done + 1 ? 2 : 1 }; kids[4] = { kids: info }; }
     if (page === 4 && sheet === 1) kids[15] = { kids: { 1: { box: [0, 0, 316, 170], passing: true, paint: (x, m) => this.paint(x, m) } } };
     s.add('menu', FirstMenu.CLIP, undefined, { frame: sheet, kids: { mcPages: { frame: this.members ? 5 : p.frame, kids } } });
     for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101) b.setAttribute('aria-disabled', true); }
-    if (page === 4 && sheet === 1) this.roll(); else this.still(); s.flush();
+    if (keep) ; else if (page === 4 && sheet === 1) this.roll(); else this.still(); s.flush();
   }
   /** The old one stays until the new one can be drawn, or a tap in between would be lost. */
-  resize(stage) { this.stage = stage; this.waiting = true; stage.ready(FirstMenu.CLIP).then(() => { if (this.stage === stage && !this.root.hidden) this.build(); }); }
+  resize(stage) { this.stage = stage; this.waiting = true; stage.ready(FirstMenu.CLIP).then(() => { if (this.stage === stage && !this.root.hidden) this.build(this.waiting === true); }); }
 
   // ---- the film on the training page ----
   async roll() { this.films?.close(); this.films = null; this.at = 0; const turn = this.turn = {}, f = await Films.open(this.stage.game, [FirstMenu.FILM], 'web/'); if (this.turn !== turn) return f.close(); this.films = f; }
@@ -44,15 +43,16 @@ class FirstMenu {
 
   // ---- fingers ----
   press(b) {
-    if (this.waiting || this.held === b) return; const look = (b, on) => { const { path, level } = b.dataset; if (level > 100) this.scene.set('menu.mcPages.4', { frame: on ? level - 99 : 1 }); else { const o = this.scene.find(path); if (o && this.stage.game.part(o.id).frames?.length === 2) this.scene.set(path, { frame: on ? 2 : 1 }); } };
+    if (this.waiting) { this.held = b; return; } if (this.held === b) return; const look = (b, on) => { const { path, level } = b.dataset; if (level > 100) this.scene.set('menu.mcPages.4', { frame: on ? level - 99 : 1 }); else { const o = this.scene.find(path); if (o && this.stage.game.part(o.id).frames?.length === 2) this.scene.set(path, { frame: on ? 2 : 1 }); } };
     if (this.held) look(this.held, false); this.held = b; if (b) { look(b, true); this.over?.(); } this.scene.flush();
   }
   under(e) { const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('button'); return b && this.root.contains(b) ? b : null; }
   down(e) { if (e.isPrimary) this.press(this.under(e)); }
   move(e) { if (e.isPrimary && e.buttons) this.press(this.under(e)); }
-  up(e) { if (!e.isPrimary) return; const b = this.under(e), held = this.held; this.press(null); if (b && b === held) this.click(b); }
+  up(e) { if (!e.isPrimary) return; const b = this.under(e), held = this.held; this.press(null); if (b && held && b.dataset.path === held.dataset.path) this.click(b); }
   click(b) {
     if (!b) return; const { page, level, sheet } = b.dataset; if (b.getAttribute('aria-disabled')) return; this.sound?.();
+    if (this.waiting && level === undefined) { if (page !== undefined) FirstMenu.last = this.page = +page; this.sheet = +(sheet || 1); this.waiting = 'other'; return; } // shown as soon as the new pictures are there
     if (page !== undefined) { FirstMenu.last = +page; this.show(+page); } else if (sheet) this.show(this.page, +sheet); else if (level) { FirstMenu.last = this.page; this.close(); this.start(+level - 100, 1); }
   }
   /** No film, not even one that is still being opened. */

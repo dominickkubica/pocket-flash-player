@@ -10,10 +10,10 @@ const Screen = {
     let p = Screen.probe; if (!p) { p = Screen.probe = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(p); }
     const c = getComputedStyle(p), [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(c['padding' + k])), vw = innerWidth, gap = screen.height - innerHeight; let vh = innerHeight; if (navigator.standalone && vh > vw && gap > 0 && gap <= top + 2) vh = screen.height;
     const turned = vh > vw, s = { vw, vh, turned, w: turned ? vh : vw, h: turned ? vw : vh, l: turned ? top : left, r: turned ? bottom : right, b: turned ? 0 : bottom, dpr: Math.max(devicePixelRatio, (Screen.sharp || 0) / Math.max(vw, vh)) }, u = 500 / s.h, m = Math.max(s.l, s.r, 8) * u, W = Math.round(Math.min(1300, Math.max(780, s.w * u))), side = Math.min(m, Math.max(8, (W - 850) / 2 + 20)), angle = screen.orientation?.angle ?? window.orientation;
-    s.wide = { W, P: !turned && navigator.maxTouchPoints ? Math.round(Screen.ROOM * u * 10) / 10 : 0, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; s.fine = s.dpr / devicePixelRatio; return s;
+    s.wide = { W, P: navigator.maxTouchPoints ? Math.round(Screen.ROOM * u * 10) / 10 : 0, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; s.fine = s.dpr / devicePixelRatio; return s;
   },
-  /** Turns the box that holds everything. */
-  turn(box, s) { Object.assign(box.style, { width: s.w + 'px', height: s.h + 'px', transform: s.turned ? `translateX(${s.vw}px) rotate(90deg)` : 'none' }); },
+  /** Turns the box that holds everything. `old`: the size it was drawn for; it is stretched from there. */
+  turn(box, s, old = s) { const k = old.w === s.w && old.h === s.h ? '' : ` scale(${s.w / old.w}, ${s.h / old.h})`; Object.assign(box.style, { width: old.w + 'px', height: old.h + 'px', transform: (s.turned ? `translateX(${s.vw}px) rotate(90deg)` : '') + k || 'none' }); },
   /** Place of a touch on the lying screen. */
   local(e) { return Screen.now?.turned ? [e.clientY, Screen.now.vw - e.clientX] : [e.clientX, e.clientY]; },
   /** The other way round, for the browser. */
