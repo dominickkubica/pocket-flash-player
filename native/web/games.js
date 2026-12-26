@@ -5,7 +5,9 @@ const GAMES = [
   {
     id: 'tsg', name: 'The Space Game', word: 'thespacegame', earlier: 'zones/pub/10/thespacegame.v83.swf', Menu: FirstMenu, Screen: Hud, drawn: true, rows: 725, fresh: { mC: 0 },
     /** mC: highest mission won, as in the original; a level's best score is 100,000 less the seconds, or the seconds survived. */
-    won(p, id, difficulty, h) { const level = 100 + id, s = 's' + level, score = level >= 8 && level <= 10 ? Math.trunc(h.time) : 100000 - Math.trunc(h.time); return { ...p, mC: Math.max(p.mC | 0, id > 0 ? id : 0), [s]: Math.max(p[s] | 0, score) }; },
+    won(p, id, difficulty, h) { const level = 100 + id, s = 's' + level, score = level >= 8 && level <= 10 ? Math.trunc(h.time) : 100000 - Math.trunc(h.time); let mC = p.mC | 0; if (id > 0 && (id < Tenth.ID || mC >= 9)) mC = Math.max(mC, id); if (mC === 9 && Tenth.won(p)) mC = 10; return { ...p, mC, [s]: Math.max(p[s] | 0, score) }; },
+    /** Whether the mission is still to be won for the first time: then its reminder shows. */
+    unwon: (p, id) => id === Tenth.ID ? !Tenth.won(p) : (p.mC | 0) + 1 === id,
     /** Its survivor levels end with a defeat, which still counts. */
     lost(p, id, difficulty, h) { const level = 100 + id; return level >= 8 && level <= 10 ? this.won(p, id, difficulty, h) : p; },
     next: (p, id) => id > 0 && id < 10 || id === -99 ? id + 1 : null, // the second training after the first

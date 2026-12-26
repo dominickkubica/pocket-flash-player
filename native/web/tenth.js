@@ -11,6 +11,8 @@ const Tenth = {
       [1270, 1, 105, 340, 3.6, a], [1330, 2, 70, 340, 3.6, a + 120], [1375, 5, 52, 340, 3.6, a + 30], [1410, 6, 9, 340, 2.7, a + 180],
     ];
   },
+  /** It is open from the start. Won before the ninth it counts for itself (s110), or missions 4 to 9 would open and count as won with it. */
+  won: p => (p.mC | 0) >= 10 || p.s110 > 0,
   NAME: 'Mission 10: home sweet home',
   /** Closing words of a win, in the manner of the original's. */
   WON: 'You survived for 25 minutes in the home system of the pirates! There is nobody left to send, the asteroids are all yours now.',

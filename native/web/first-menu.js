@@ -3,7 +3,7 @@
 class FirstMenu {
   /** `progress`: mC highest mission won, s<level> best score. `start(id, difficulty)`: id is the level less 100. `stage`: the game's interface as laid out for this screen. */
   constructor(root, stage, { progress, start, click, over }) {
-    Object.assign(this, { root, stage, start, sound: click, over, progress, words: Words.open(stage.game) }); this.done = Math.min(FirstMenu.LAST, progress.mC | 0); this.frame = 0; this.time = 0; this.fingers = new Map(); this.born = performance.now();
+    Object.assign(this, { root, stage, start, sound: click, over, progress, words: Words.open(stage.game) }); this.done = Math.min(FirstMenu.LAST, progress.mC | 0); this.open = i => i === Tenth.ID ? !Tenth.won(progress) : i === this.done + 1; this.frame = 0; this.time = 0; this.fingers = new Map(); this.born = performance.now();
     this.page = FirstMenu.last ?? 4; this.sheet = 1; root.replaceChildren(); this.build();
   }
   build(keep = false) {
@@ -20,10 +20,10 @@ class FirstMenu {
   }
   show(page = this.page, sheet = 1, keep = false) {
     const s = this.scene, info = {}; this.page = page; this.sheet = sheet; s.clear(); this.held = null; if (!keep) { this.frame = 0; this.fingers.clear(); } const p = FirstMenu.FRAMES[page], kids = {};
-    if (page === 0) { info[2.5] = Tenth.state(); for (let i = 1; i <= FirstMenu.LAST; i++) info['mission' + i] = { frame: i <= this.done ? 3 : i === this.done + 1 ? 2 : 1 }; kids[4] = { kids: info }; }
+    if (page === 0) { info[2.5] = Tenth.state(); for (let i = 1; i <= FirstMenu.LAST; i++) info['mission' + i] = { frame: this.open(i) ? 2 : i <= this.done || i === Tenth.ID ? 3 : 1 }; kids[4] = { kids: info }; }
     if (page === 4 && sheet === 1) kids[15] = { kids: { 1: { box: [0, 0, 316, 170], passing: true, paint: (x, m) => this.paint(x, m) } } };
     s.add('menu', FirstMenu.CLIP, undefined, { frame: sheet, kids: { mcPages: { frame: this.members ? 5 : p.frame, kids } } });
-    for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name, data.page !== undefined && sheet === 1 ? 40 : 0); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101) b.setAttribute('aria-disabled', true); }
+    for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name, data.page !== undefined && sheet === 1 ? 40 : 0); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101 && data.level !== 100 + Tenth.ID) b.setAttribute('aria-disabled', true); }
     if (keep) ; else if (page === 4 && sheet === 1) this.roll(); else this.still(); s.flush();
   }
   /** The old one stays until the new one can be drawn, or a tap in between would be lost. */
@@ -36,7 +36,7 @@ class FirstMenu {
   tick(ms) {
     if (this.waiting || this.root.hidden || !this.scene?.items.length) return; this.time += ms; let n = 0; while (this.time >= 25) { this.time -= 25; n++; } if (!n) return; this.frame += n; const s = this.scene;
     if (this.sheet === 1) {
-      if (this.page === 0 && this.done < FirstMenu.LAST) s.set(`menu.mcPages.4.mission${this.done + 1}.1`, { turn: this.frame % 360 }); const shine = FirstMenu.FRAMES[this.page].shine; s.set('menu.mcPages.' + shine, { frame: Math.min(15, 1 + this.frame) });
+      if (this.page === 0) for (let i = 1; i <= FirstMenu.LAST; i++) if (this.open(i)) s.set(`menu.mcPages.4.mission${i}.1`, { turn: this.frame % 360 }); const shine = FirstMenu.FRAMES[this.page].shine; s.set('menu.mcPages.' + shine, { frame: Math.min(15, 1 + this.frame) });
       if (this.films) { const p = this.films.picture(FirstMenu.FILM, this.at); if (p) { this.film ??= new OffscreenCanvas(p.width, p.height); this.film.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.bytes.buffer, p.bytes.byteOffset, p.width * p.height * 4), p.width, p.height), 0, 0); s.mark('menu.mcPages.15'); this.at += n; if (this.at > 663) this.roll(); } }
     } s.flush();
   }

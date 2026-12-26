@@ -151,7 +151,7 @@ const Game = (() => {
     try {
       sound.begin(); const m = level.start(id, difficulty, again); now = { ...m, id, difficulty };
       mission.setStars(m.stars); await making; await mission.setBackground(m.background); await mission.openFilms('web/');
-      ui.options.title = m.name; ui.restart({ ...m, replay, fresh: !replay && progress(game).mC + 1 === id }); ui.text('title', m.name); ui.camera.set(0, 0, 20); ui.camera.glide(...(m.look || [0, 0, 100])); ui.refresh();
+      ui.options.title = m.name; ui.restart({ ...m, replay, fresh: !replay && !!game.unwon?.(progress(game), id) }); ui.text('title', m.name); ui.camera.set(0, 0, 20); ui.camera.glide(...(m.look || [0, 0, 100])); ui.refresh();
       state = 'play'; time = 0; last = 0; stayAwake(); if (away) sheet(true);
     } catch (e) { list(); failed('The mission did not start.', e); }
   }
