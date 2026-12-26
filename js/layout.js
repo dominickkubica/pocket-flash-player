@@ -13,13 +13,14 @@ function measure(){
  const s=screenBox(),u=500/s.H,m=Math.max(s.l,s.r,8)*u,W=Math.round(Math.min(1300,Math.max(780,s.W*u))),side=Math.min(m,Math.max(8,(W-850)/2+20));
  /* The structures may use the full width unless the camera cut-out is on that side. */
  const turn=screen.orientation?.angle??window.orientation,cutRight=!s.t&&s.r>20&&(turn===270||turn===-90);
- /* iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins a little lower. */
- return{W,P:!s.t&&navigator.maxTouchPoints?Math.round(140*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
+ /* iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The bar stays at the edge, but the structures begin a little lower, so that a tap just under its buttons counts too. */
+ return{W,P:!s.t&&navigator.maxTouchPoints?Math.round(80*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
 }
 /* A touch point in the game's 500-row space, against the structure buttons. */
 const toStage=(x,y)=>[(x-view.offsetLeft)/view.offsetWidth*wide.W,(y-view.offsetTop)/view.offsetHeight*500,wide];
 const shopHit=(x,y)=>wide&&panel<3&&!inMenu()?PhoneLayout.hit(...toStage(x,y)):null;
 const actionHit=(x,y)=>wide&&panel>3?PhoneLayout.action(...toStage(x,y)):null;
+const barHit=(x,y)=>wide&&!inMenu()?PhoneLayout.bar(...toStage(x,y)):null;
 const covered=(x,y)=>!!wide&&PhoneLayout.covered(...toStage(x,y));
 const fromStage=h=>({x:view.offsetLeft+h.x/wide.W*view.offsetWidth,y:view.offsetTop+h.y/500*view.offsetHeight});
 function layout(){
@@ -37,7 +38,7 @@ function layout(){
  Object.assign($('mount').style,{width:w+'px',height:h*g.stage/rows+'px'});
  $('left').hidden=$('right').hidden=fill;$('dot').hidden=!fill;
  /* The menu button sits in the top left corner under the game's top bar, with Cancel and Multi beside it. */
- const bar=(wide?((wide.P||0)+25*(wide.W-wide.L-wide.R)/700)/500:.05)*H+4;
+ const bar=(wide?25*(wide.W-wide.L-wide.R)/700/500:.05)*H+4;
  /* Upright, the left end is under the clock and signal icons, where iOS takes the taps, so start below them. */
  const at=turned&&l>20?l+2:4;$('dot').style.top=bar+'px';$('dot').style.left=at+'px';Object.assign($('tools').style,{top:bar+2+'px',left:Math.max(l,at+46)+6+'px'});
  if(fill)return;
@@ -50,4 +51,6 @@ const client=(x,y)=>turned?{clientX:innerWidth-y,clientY:x}:{clientX:x,clientY:y
 function onBuildRow(o){const v=$('view');
  if(wide){const h=shopHit(o.x,o.y);return!!h&&!h.info}
  const x=(o.x-v.offsetLeft-px)/(v.offsetWidth*mag)*700,y=(o.y-v.offsetTop-py)/(v.offsetHeight*mag)*(tall?GAMES[current].tall:GAMES[current].rows);return x>185&&x<568&&y>424&&y<475}
-addEventListener('resize',layout);visualViewport?.addEventListener('resize',layout);addEventListener('orientationchange',()=>setTimeout(layout,250));
+addEventListener('resize',layout);visualViewport?.addEventListener('resize',layout);
+/* While the phone turns it reports sizes in between: the picture is away until the last one, or it flashes. */
+let turnTimer=0;addEventListener('orientationchange',()=>{const c=$('play').classList;c.add('turning');clearTimeout(turnTimer);turnTimer=setTimeout(()=>{layout();requestAnimationFrame(()=>requestAnimationFrame(()=>c.remove('turning')))},380)});

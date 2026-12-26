@@ -3,14 +3,14 @@
 const Screen = {
   /** Pixels to draw along the long side, if that is more than the phone has. */
   sharp: 0,
-  /** iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins a little lower, and its buttons reach below what is seen of them. */
-  STRIP: 14,
+  /** Lying, iPhones keep the first points under the upper edge for themselves, and a tap there never reaches the page. The top bar still sits at the edge, but the structures begin this much lower, so that its buttons can reach further down. */
+  ROOM: 8,
   /** In CSS pixels: w, h of the lying screen, l r b what the phone keeps free, turned. `wide`: the stage as version 15 lays it out, 500 rows tall. x, y: pixels per unit of the stage; `fine`: drawn pixels per pixel of the phone, the least width of a line. `rows` is the full height of the original's stage. */
   measure(rows = 725) {
     let p = Screen.probe; if (!p) { p = Screen.probe = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(p); }
     const c = getComputedStyle(p), [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(c['padding' + k])), vw = innerWidth, gap = screen.height - innerHeight; let vh = innerHeight; if (navigator.standalone && vh > vw && gap > 0 && gap <= top + 2) vh = screen.height;
     const turned = vh > vw, s = { vw, vh, turned, w: turned ? vh : vw, h: turned ? vw : vh, l: turned ? top : left, r: turned ? bottom : right, b: turned ? 0 : bottom, dpr: Math.max(devicePixelRatio, (Screen.sharp || 0) / Math.max(vw, vh)) }, u = 500 / s.h, m = Math.max(s.l, s.r, 8) * u, W = Math.round(Math.min(1300, Math.max(780, s.w * u))), side = Math.min(m, Math.max(8, (W - 850) / 2 + 20)), angle = screen.orientation?.angle ?? window.orientation;
-    s.top = !turned && navigator.maxTouchPoints ? Screen.STRIP : 0; s.wide = { W, P: Math.round(s.top * u * 10) / 10, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; s.fine = s.dpr / devicePixelRatio; return s;
+    s.wide = { W, P: !turned && navigator.maxTouchPoints ? Math.round(Screen.ROOM * u * 10) / 10 : 0, L: side, R: side, E: !turned && s.r > 20 && (angle === 270 || angle === -90) ? s.r * u : 0 }; s.x = s.w * s.dpr / W; s.y = Math.round(s.h * rows / 500) * s.dpr / rows; s.cx = s.w / W; s.cy = s.h / 500; s.fine = s.dpr / devicePixelRatio; return s;
   },
   /** Turns the box that holds everything. */
   turn(box, s) { Object.assign(box.style, { width: s.w + 'px', height: s.h + 'px', transform: s.turned ? `translateX(${s.vw}px) rotate(90deg)` : 'none' }); },

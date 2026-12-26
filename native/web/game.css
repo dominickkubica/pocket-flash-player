@@ -41,3 +41,5 @@ html,body{margin:0;height:100%;min-height:100vh;/* or iOS cuts the page off abov
 #play .ui.lesson:not(.up) .card-text{width:min(362px,calc(var(--across,100vw)/2 - var(--left) - 38px))}
 /* Fingers go through a lesson's words to the map, or a pinch with one finger on them does nothing. */
 #play .ui.lesson .extra,#play .ui.lesson .card-text{pointer-events:none}#play .ui.lesson .extra button{pointer-events:auto}
+/* While the phone turns. */
+#play{transition:opacity .18s}#play.turning{opacity:0;transition:none}

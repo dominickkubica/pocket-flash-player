@@ -84,10 +84,10 @@ for(const n of['pointerup','pointercancel'])view.addEventListener(n,e=>{
  if(o.aim&&!o.moved&&shopHit(o.x,o.y)){const h=shopHit(o.x,o.y),q=h.info?fromStage(h):o;click(q.x,q.y);if(!h.info)(setAim({}),settle())}
  else if(o.aim){const y=lift(o),h=o.from&&shopHit(o.x,o.y);
   if(h&&h.x===o.from.x&&h.y===o.from.y)return; /* a tap on the button that slipped a little */
-  if(covered(o.x,y)||shopHit(o.x,o.y)){setMulti(false);cancelBuild();if(!o.moved&&wide&&o.y<view.offsetTop+((wide.P||0)+25*(wide.W-wide.L-wide.R)/700)/500*view.offsetHeight)setTimeout(()=>click(o.x,o.y),120);return}
+  if(covered(o.x,y)||shopHit(o.x,o.y)){setMulti(false);cancelBuild();if(!o.moved&&wide&&o.y<view.offsetTop+25*(wide.W-wide.L-wide.R)/700/500*view.offsetHeight)setTimeout(()=>click(o.x,o.y),120);return}
   click(o.x,y);if(!multi&&!wide){setAim(null);const n=++builds;setTimeout(()=>{if(!aim&&n===builds)tapKey('Escape','Escape')},160)}}
  else if(o.pan&&o.sent&&o.far<18&&performance.now()-o.at<250){clearTimeout(o.later);mouse('pointermove',o.x0+o.dx,o.y0,true);mouse('pointermove',o.x0+o.dx,o.y0,true);mouse('pointerup',o.x0+o.dx,o.y0,false);click(o.x0,o.y0)}
-  else{if(!o.sent){const h=shopHit(o.x,o.y),a=actionHit(o.x,o.y),q=h?.info?fromStage(h):a?fromStage(a):o;click(q.x,q.y);if(a){acted={x:o.x,y:o.y,at:performance.now()};setTimeout(leave,130)}}else{if(o.pan)pan(o,true);mouse('pointerup',o.x+o.dx,o.y,false)}if(!o.moved&&onBuildRow(o))(setAim({}),settle())}
+  else{if(!o.sent){const h=shopHit(o.x,o.y),a=actionHit(o.x,o.y),t=!h&&!a&&barHit(o.x,o.y),q=h?.info?fromStage(h):a?fromStage(a):t?fromStage(t):o;click(q.x,q.y);if(a){acted={x:o.x,y:o.y,at:performance.now()};setTimeout(leave,130)}}else{if(o.pan)pan(o,true);mouse('pointerup',o.x+o.dx,o.y,false)}if(!o.moved&&onBuildRow(o))(setAim({}),settle())}
 },true);
 for(const n of['touchstart','touchmove','touchend'])view.addEventListener(n,e=>e.preventDefault(),{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());document.addEventListener('contextmenu',e=>e.preventDefault());

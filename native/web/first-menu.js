@@ -7,6 +7,7 @@ class FirstMenu {
     this.page = FirstMenu.last ?? 4; this.sheet = 1; root.replaceChildren(); this.build();
   }
   build() {
+    this.waiting = false;
     this.still(); this.film = null; this.scene?.drop(); this.root.replaceChildren(); this.root.hidden = false; const s = this.scene = new Scene(this.root, this.stage, [0, 0, Screen.now.wide.W, 500]), on = this.root;
     on.onpointerdown = e => this.down(e); on.onpointermove = e => this.move(e); on.onpointerup = e => this.up(e); on.onpointercancel = () => this.press(null); on.onclick = e => { if (!e.detail) this.click(e.target.closest('button')); };
     this.ready = this.stage.ready(FirstMenu.CLIP).then(() => { if (this.scene === s) this.show(); });
@@ -26,14 +27,15 @@ class FirstMenu {
     for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101) b.setAttribute('aria-disabled', true); }
     if (page === 4 && sheet === 1) this.roll(); else this.still(); s.flush();
   }
-  resize(stage) { this.stage = stage; this.build(); }
+  /** The old one stays until the new one can be drawn, or a tap in between would be lost. */
+  resize(stage) { this.stage = stage; this.waiting = true; stage.ready(FirstMenu.CLIP).then(() => { if (this.stage === stage && !this.root.hidden) this.build(); }); }
 
   // ---- the film on the training page ----
   async roll() { this.films?.close(); this.films = null; this.at = 0; const turn = this.turn = {}, f = await Films.open(this.stage.game, [FirstMenu.FILM], 'web/'); if (this.turn !== turn) return f.close(); this.films = f; }
   paint(x, m) { if (!this.film) return; x.setTransform(...m); x.imageSmoothingEnabled = false; x.globalAlpha = 1; x.drawImage(this.film, 0, 0); }
   /** Goes on by `ms`; the original moves 40 times a second. */
   tick(ms) {
-    if (this.root.hidden || !this.scene?.items.length) return; this.time += ms; let n = 0; while (this.time >= 25) { this.time -= 25; n++; } if (!n) return; this.frame += n; const s = this.scene;
+    if (this.waiting || this.root.hidden || !this.scene?.items.length) return; this.time += ms; let n = 0; while (this.time >= 25) { this.time -= 25; n++; } if (!n) return; this.frame += n; const s = this.scene;
     if (this.sheet === 1) {
       if (this.page === 0 && this.done < 9) s.set(`menu.mcPages.4.mission${this.done + 1}.1`, { turn: this.frame % 360 }); const shine = FirstMenu.FRAMES[this.page].shine; s.set('menu.mcPages.' + shine, { frame: Math.min(15, 1 + this.frame) });
       if (this.films) { const p = this.films.picture(FirstMenu.FILM, this.at); if (p) { this.film ??= new OffscreenCanvas(p.width, p.height); this.film.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.bytes.buffer, p.bytes.byteOffset, p.width * p.height * 4), p.width, p.height), 0, 0); s.mark('menu.mcPages.15'); this.at += n; if (this.at > 663) this.roll(); } }
@@ -42,7 +44,7 @@ class FirstMenu {
 
   // ---- fingers ----
   press(b) {
-    if (this.held === b) return; const look = (b, on) => { const { path, level } = b.dataset; if (level > 100) this.scene.set('menu.mcPages.4', { frame: on ? level - 99 : 1 }); else { const o = this.scene.find(path); if (o && this.stage.game.part(o.id).frames?.length === 2) this.scene.set(path, { frame: on ? 2 : 1 }); } };
+    if (this.waiting || this.held === b) return; const look = (b, on) => { const { path, level } = b.dataset; if (level > 100) this.scene.set('menu.mcPages.4', { frame: on ? level - 99 : 1 }); else { const o = this.scene.find(path); if (o && this.stage.game.part(o.id).frames?.length === 2) this.scene.set(path, { frame: on ? 2 : 1 }); } };
     if (this.held) look(this.held, false); this.held = b; if (b) { look(b, true); this.over?.(); } this.scene.flush();
   }
   under(e) { const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('button'); return b && this.root.contains(b) ? b : null; }

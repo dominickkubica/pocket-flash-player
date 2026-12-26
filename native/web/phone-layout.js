@@ -151,7 +151,7 @@ const PhoneLayout=(()=>{
   const TAP=60,up=354/T-374,faces={};let spare=60020;
   const face=(id,w,h,z,at)=>{if(!id||faces[id])return;const pad=Math.max(0,(TAP/z-h)/2),[dx,dy]=at(pad);faces[id]={w,h,pad,dx,dy,up:spare++,on:spare++}};
   const zg=Math.min(1.3,(g.x-L-16)/611,(466-top)/314),ob=box[(parts[win.o]||[]).find(p=>box[p.id]&&kind[p.id]!==11)?.id]||[0,700,0,500],zo=Math.min(1.15,(476-top)/382);
-  const VIEW={options:[W/2-(ob[0]+ob[1])/2*zo,(top+480)/2-245*zo,zo],gameOver:[(L+g.x-611*zg)/2-45*zg,(top+478)/2-194*zg,zg],missionReminder:[L,P,T]};
+  const VIEW={options:[W/2-(ob[0]+ob[1])/2*zo,(top+480)/2-245*zo,zo],gameOver:[(L+g.x-611*zg)/2-45*zg,(top+478)/2-194*zg,zg],missionReminder:[L,0,T]};
   const okId=(parts[win.o]||[]).find(p=>!p.name&&kind[p.id]===39&&p.m)?.id,tick=child(win.o,'mcSM');face(okId,50,30,zo,p=>[-6,1-p]);
   for(const p of parts[msg]||[])if(kind[p.id]===39&&p.m?.y===280)face(p.id,p.name?170:p.m.x>200?50:60,30,zg,p=>[0,-p]);
   face((parts[win.r]||[]).find(p=>p.fr===1&&kind[p.id]===39)?.id,155,30,T,()=>[0,up+4]);
@@ -163,7 +163,7 @@ const PhoneLayout=(()=>{
   delete swap[undefined];delete swap.NaN;
   /* Black lettering would vanish on the dark buttons. */
   const light=(q,n)=>{const r=rd(b,q+2),k=r.r(5);r.r(k);r.r(k);r.r(k);r.r(k);const m=rd(b,r.end());if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}const j=m.r(5);m.r(j);m.r(j);const o=b.slice(q,n);for(let i=m.end()+2-q;i<o.length-6;i++)if((o[i]&0xf4)===0x84){const c=i+(o[i]&8?3:1);if(!o[c]&&!o[c+1]&&!o[c+2])o.set([230,235,242],c)}return tag(11,o)};
-  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,y:o.m.y+P,sx:T,sy:T},mcMinimap:{x:o.m.x+ML,y:o.m.y-6-UP}})[o.name]||(full.has(o.id)?{sx:wide}:null));
+  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+ML,y:o.m.y-6-UP}})[o.name]||(full.has(o.id)?{sx:wide}:null));
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
    if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
    if(o.name==='mcInfo')return{x:g.x-404,y:0};

@@ -1,7 +1,7 @@
 'use strict';
 /* ---- debug log ----
  The last few minutes of taps, game events, errors and speed, kept only on this device until the player copies it. */
-const VERSION_NAME='v25',trail=[],LOGKEY='pfp-log';let before='';try{before=localStorage.getItem(LOGKEY)||''}catch(e){}
+const VERSION_NAME='v26',trail=[],LOGKEY='pfp-log';let before='';try{before=localStorage.getItem(LOGKEY)||''}catch(e){}
 const born=performance.now();
 function dbg(...a){trail.push(((performance.now()-born)/1000).toFixed(1)+' '+a.join(' '));if(trail.length>400)trail.splice(0,100)}
 const keepLog=()=>{try{localStorage.setItem(LOGKEY,trail.slice(-200).join('\n'))}catch(e){}};

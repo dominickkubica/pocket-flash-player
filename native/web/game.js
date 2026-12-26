@@ -71,11 +71,11 @@ const Game = (() => {
   /** The game's interface laid out for this screen; kept for the last screen it was made for. */
   let sign = '';
   async function laid(wide) {
-    const LAID = 2, name = game.word + '-laid', key = [LAID, sign, JSON.stringify(wide)].join(); const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); if (kept?.key === key) { PhoneLayout.places = { ...kept.places, note: f => kept.places.note[f] }; return kept.bytes; }
+    const LAID = 3, name = game.word + '-laid', key = [LAID, sign, JSON.stringify(wide)].join(); const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); if (kept?.key === key) { PhoneLayout.places = { ...kept.places, note: f => kept.places.note[f] }; return kept.bytes; }
     const made = PhoneLayout.game(bytes, wide); Store.keep(name, { key, bytes: made, places: { ...PhoneLayout.places, note: Array.from({ length: 200 }, (_, f) => { try { return PhoneLayout.places.note(f); } catch { return null; } }) } }).catch(() => { }); return made;
   }
   async function load(g) {
-    state = 'load'; game = g; say(''); phase('game file'); size = staged = ''; making = mission = ui = stage = bytes = sound = ready = null; opened = false; // nothing of an attempt that failed
+    state = 'load'; game = g; say(''); phase('game file'); size = staged = drawn = ''; making = mission = ui = stage = bytes = sound = ready = null; opened = false; // nothing of an attempt that failed
     try {
       const file = await Store.file(g.word) || await Store.earlier(g.earlier); if (!file) { waiting(''); return start(); }
       const later = async () => {
@@ -93,20 +93,27 @@ const Game = (() => {
     } catch (e) { failed('The game did not load.', e); map.hidden = ui0.hidden = box.hidden = true; start(); }
   }
   /** The map covers the screen; the newest size wins if the phone is turned again while a size is being made. */
-  let size = '', making = null;
+  let size = '', making = null, drawn = '';
   async function fit() {
     const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!bytes || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner();
-    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); mission?.resize(w, h); if (staged !== want) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = want; if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (now) { await mission.setBackground(now.background); } mission.placeStars(); await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
+    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); const same = drawn === [w, h, S.fine].join(); if (mission && !same) { drawn = ''; mission.resize(w, h); drawn = [w, h, S.fine].join(); } if (staged !== want) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = want; if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (!same) { if (now) await mission.setBackground(now.background); mission.placeStars(); } await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
   }
   // Turned right round the size stays the same and only the free edges move, some phones without a resize and only after a while.
   const refit = () => fit()?.catch(e => failed('The screen could not be redrawn.', e));
-  addEventListener('resize', refit); window.visualViewport?.addEventListener('resize', refit); addEventListener('orientationchange', () => { refit(); setTimeout(refit, 250); });
+  /** While a phone turns it reports several sizes in between. The picture is covered at once, made only for the last size, and then comes back: no flashes. */
+  let settling = 0, covered = 0;
+  const settle = (wait, cover) => {
+    clearTimeout(settling); if (cover && bytes) { covered ||= performance.now(); box.classList.add('turning'); }
+    settling = setTimeout(async () => { const mine = settling; await refit(); if (mine !== settling) return; covered = 0; requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === settling) box.classList.remove('turning'); })); }, wait);
+  };
+  const changed = () => { const S = Screen.measure(game?.rows), O = Screen.now; if (O && JSON.stringify(S) === JSON.stringify(O)) return covered ? settle(120, true) : undefined; settle(120, !O || S.vw !== O.vw || S.vh !== O.vh); };
+  addEventListener('resize', changed); window.visualViewport?.addEventListener('resize', changed); addEventListener('orientationchange', () => settle(300, true));
   /** The player's choice, or the page's own when there was no room. */
   async function fine(sharp) { if (sharp !== undefined) { if (sharp === Resolution.on) return; Resolution.choose(sharp); } const wish = Resolution.on; Resolution.look(); await refit(); if (wish && !Resolution.on) say('This phone has no room for 4K. The picture stays as it was.'); }
   addEventListener('error', e => { if (e.message.includes(Scene.FULL) && Resolution.lower()) fine(); });
   let losses = 0;
   map.addEventListener('webglcontextlost', e => { e.preventDefault(); graphics = false; losses++; });
-  map.addEventListener('webglcontextrestored', async () => { const mine = losses; try { if (mission && Resolution.lost()) { const S = Screen.measure(game.rows); mission.w = Math.round(S.w * S.dpr); mission.h = Math.round(S.h * S.dpr); } await mission?.restore(now?.background); if (mine !== losses) return; await fine(); graphics = true; last = 0; if (state === 'play') mission.draw(2); } catch (e) { if (mine === losses) failed('The picture could not be brought back.', e); } });
+  map.addEventListener('webglcontextrestored', async () => { const mine = losses; try { if (mission && Resolution.lost()) { const S = Screen.measure(game.rows); drawn = ''; mission.w = Math.round(S.w * S.dpr); mission.h = Math.round(S.h * S.dpr); } await mission?.restore(now?.background); if (mine !== losses) return; await fine(); graphics = true; last = 0; if (state === 'play') mission.draw(2); } catch (e) { if (mine === losses) failed('The picture could not be brought back.', e); } });
 
   // ---- mission list ----
   function list() {
@@ -118,11 +125,11 @@ const Game = (() => {
   let fresh = false;
   async function sharper() {
     if (state !== 'list' || !opened) return; if (await Crisp.finish(() => state === 'list')) fresh = true;
-    if (fresh && state === 'list') { fresh = false; size = staged = ''; refit(); }
+    if (fresh && state === 'list' && !menu?.held) { fresh = false; size = staged = drawn = ''; refit(); }
   }
 
   // ---- the round button in the corner, and what it opens ----
-  function corner() { const S = Screen.now; if (!S) return; for (const [k, v] of Object.entries({ 'free-l': S.l, 'free-r': S.r, 'free-b': S.b, 'beside-dot': S.turned && S.l > 20 ? 46 : 0 })) box.style.setProperty('--' + k, v + 'px'); const dot = $('dot'), top = (S.top || 0) + (25 * (S.wide.W - S.wide.L - S.wide.R) / 700 / 500) * S.h + 4, left = S.turned && S.l > 20 ? S.l + 2 : 4; dot.style.top = top + 'px'; dot.style.left = left + 'px'; Object.assign($('tools').style, { top: top + 2 + 'px', left: Math.max(S.l, left + 46) + 6 + 'px' }); }
+  function corner() { const S = Screen.now; if (!S) return; for (const [k, v] of Object.entries({ 'free-l': S.l, 'free-r': S.r, 'free-b': S.b, 'beside-dot': S.turned && S.l > 20 ? 46 : 0 })) box.style.setProperty('--' + k, v + 'px'); const dot = $('dot'), top = (25 * (S.wide.W - S.wide.L - S.wide.R) / 700 / 500) * S.h + 4, left = S.turned && S.l > 20 ? S.l + 2 : 4; dot.style.top = top + 'px'; dot.style.left = left + 'px'; Object.assign($('tools').style, { top: top + 2 + 'px', left: Math.max(S.l, left + 46) + 6 + 'px' }); }
   const sheet = on => { if ($('sheet').hidden !== on) return; $('sheet').hidden = !on; last = 0; if (on) { if (state === 'play') ui?.stopCarry?.(); loudness(); } sound?.pause(on); };
   /** Volume and music, the same for both games. */
   const loudness = () => { const s = ui?.settings; $('mSound').hidden = !s; if (!s) return; $('mVolume').value = s.volume; $('mMusic').setAttribute('aria-checked', !!s.music); };
