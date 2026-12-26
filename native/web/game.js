@@ -81,14 +81,14 @@ const Game = (() => {
       const later = async () => {
       const wasm = fetch('web/sim.wasm').then(r => { if (!r.ok) throw Error('web/sim.wasm is missing'); return r.arrayBuffer(); }), sounds = Swf.unzip(file, g.word).then(Sound.open);
       sim = (await WebAssembly.instantiate(await wasm)).instance.exports;
-      mission = await Mission.open(map, { bytes }, sim, g.word); size = ''; await fit(); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
+      mission = await Mission.open(map, { bytes }, sim, g.word); size = ''; await fitted(); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
       sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, fine, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
       await mission.warmUp(); Crisp.opened(); opened = true; if (!$('sheet').hidden) loudness(); setTimeout(sharper, 1000);
       };
       const broken = e => { failed('The game did not load.', e); map.hidden = ui0.hidden = menu0.hidden = box.hidden = true; start(); };
       bytes = await large(file, g); box.hidden = false; phase('screen');
       // The menu needs only a little of the game. What a mission needs is made behind it.
-      if (g.drawn) { await fit(); phase(''); waiting(''); list(); beat(); await menu.ready; await new Promise(ok => setTimeout(ok, 60)); ready = later(); ready.catch(broken); }
+      if (g.drawn) { await fitted(); phase(''); waiting(''); list(); beat(); await menu.ready; await new Promise(ok => setTimeout(ok, 60)); ready = later(); ready.catch(broken); }
       else { phase('pictures'); map.hidden = ui0.hidden = false; await (ready = later()); phase(''); waiting(''); list(); beat(); }
     } catch (e) { failed('The game did not load.', e); map.hidden = ui0.hidden = box.hidden = true; start(); }
   }
@@ -98,6 +98,8 @@ const Game = (() => {
     const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!bytes || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner(); if (staged && staged === alike(S) && (!mission || drawn === [w, h, S.fine].join())) return making;
     return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); const same = drawn === [w, h, S.fine].join(); if (mission && !same) { drawn = ''; mission.resize(w, h); drawn = [w, h, S.fine].join(); } if (staged !== alike(S)) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = alike(S); if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (!same) { if (now) await mission.setBackground(now.background); mission.placeStars(); } await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
   }
+  /** Until everything is made for the size the phone has now: one that is turned meanwhile gives up the size before. */
+  async function fitted() { let last; do { await fit(); await (last = making); } while (last !== making || !size || !stage); }
   // Turned right round the size stays the same and only the free edges move, some phones without a resize and only after a while.
   const refit = () => fit()?.catch(e => failed('The screen could not be redrawn.', e));
 /** The game is as large lying as upright, so a turning phone only needs its box turned, at once and with nothing drawn anew. Sizes in between are shown by stretching the box; the real work waits until the phone has settled, and only a really different size is worth hiding for. */
@@ -131,25 +133,26 @@ const Game = (() => {
 
   // ---- the round button in the corner, and what it opens ----
   function corner() { const S = Screen.now; if (!S) return; for (const [k, v] of Object.entries({ 'free-l': S.l, 'free-r': S.r, 'free-b': S.b, 'beside-dot': S.turned && S.l > 20 ? 46 : 0 })) box.style.setProperty('--' + k, v + 'px'); const dot = $('dot'), top = (25 * (S.wide.W - S.wide.L - S.wide.R) / 700 / 500) * S.h + 4, left = S.turned && S.l > 20 ? S.l + 2 : 4; dot.style.top = top + 'px'; dot.style.left = left + 'px'; Object.assign($('tools').style, { top: top + 2 + 'px', left: Math.max(S.l, left + 46) + 6 + 'px' }); }
-  const sheet = on => { if ($('sheet').hidden !== on) return; $('sheet').hidden = !on; last = 0; if (on) { if (state === 'play') ui?.stopCarry?.(); loudness(); } sound?.pause(on); };
+  let shown = 0, away = false; // away: the app was left, also while a mission was being made
+  const sheet = on => { if ($('sheet').hidden !== on) return; $('sheet').hidden = !on; last = 0; if (on) shown = performance.now(); if (on) { if (state === 'play') ui?.stopCarry?.(); loudness(); } sound?.pause(on); };
   /** Volume and music, the same for both games. */
   const loudness = () => { const s = ui?.settings; $('mSound').hidden = !s; if (!s) return; $('mVolume').value = s.volume; $('mMusic').setAttribute('aria-checked', !!s.music); };
   const louder = change => { Object.assign(ui.settings, change); ui.applySettings(); ui.keep(); loudness(); };
   $('mFine').append(Resolution.buttons(fine)); $('mVolume').oninput = e => louder({ volume: +e.target.value }); $('mMusic').onclick = () => louder({ music: !ui.settings.music });
-  $('dot').onclick = () => sheet(true); $('sheet').onclick = e => { if (e.target === $('sheet')) sheet(false); }; $('mBack').onclick = () => sheet(false); $('mExit').onclick = leave;
+  $('dot').onclick = () => sheet(true); $('sheet').onclick = e => { if (e.target === $('sheet') && performance.now() - shown > 400) sheet(false); /* not by the second half of a double tap */ }; $('mBack').onclick = () => sheet(false); $('mExit').onclick = leave;
   $('mLog').onclick = async () => { const S = Screen.now, t = JSON.stringify({ state, now, size: S, errors, hud: state === 'play' ? ui.rules.hud() : undefined }, null, 1); try { await navigator.clipboard.writeText(t); say('Copied.'); } catch { say('Copying is not allowed here.'); } };
   const errors = []; addEventListener('error', e => errors.push(e.message)); addEventListener('unhandledrejection', e => errors.push(String(e.reason?.message || e.reason)));
 
   // ---- a mission ----
   async function begin(id, difficulty, again = false, replay = false) {
-    if (state === 'load') return; state = 'load'; held = false;
+    if (state === 'load') return; state = 'load'; held = away = false;
     if (!opened) { phase('mission'); try { while (!ready) await new Promise(ok => setTimeout(ok, 20)); await ready; } catch { return; } phase(''); waiting(''); }
     page.hidden = menu0.hidden = true; map.hidden = ui0.hidden = false;
     try {
       sound.begin(); const m = level.start(id, difficulty, again); now = { ...m, id, difficulty };
       mission.setStars(m.stars); await making; await mission.setBackground(m.background); await mission.openFilms('web/');
       ui.options.title = m.name; ui.restart({ ...m, replay, fresh: !replay && progress(game).mC + 1 === id }); ui.text('title', m.name); ui.camera.set(0, 0, 20); ui.camera.glide(...(m.look || [0, 0, 100])); ui.refresh();
-      state = 'play'; time = 0; last = 0; stayAwake();
+      state = 'play'; time = 0; last = 0; stayAwake(); if (away) sheet(true);
     } catch (e) { list(); failed('The mission did not start.', e); }
   }
   /** Called once when a mission is over. Returns whether there is a next one to offer. */
@@ -169,7 +172,7 @@ const Game = (() => {
 
   // ---- leaving the page and coming back ----
   let awake; const stayAwake = async () => { try { if (state === 'play' && !document.hidden) awake = await navigator.wakeLock?.request('screen'); } catch { } };
-  document.addEventListener('visibilitychange', () => { last = 0; if (document.hidden) { if (state === 'play' && ui && !ui.window) sheet(true); } else stayAwake(); });
+  document.addEventListener('visibilitychange', () => { last = 0; if (document.hidden) { away = true; if (state === 'play' && ui && !ui.window) sheet(true); } else stayAwake(); });
 
   if (!inside && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
   Resolution.open(); Resolution.look(); takeOld(); const wanted = GAMES.find(g => g.id === inside); if (wanted) load(wanted); else start();

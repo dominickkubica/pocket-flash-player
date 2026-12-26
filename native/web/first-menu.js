@@ -3,12 +3,12 @@
 class FirstMenu {
   /** `progress`: mC highest mission won, s<level> best score. `start(id, difficulty)`: id is the level less 100. `stage`: the game's interface as laid out for this screen. */
   constructor(root, stage, { progress, start, click, over }) {
-    Object.assign(this, { root, stage, start, sound: click, over, progress, words: Words.open(stage.game) }); this.done = Math.min(9, progress.mC | 0); this.frame = 0; this.time = 0;
+    Object.assign(this, { root, stage, start, sound: click, over, progress, words: Words.open(stage.game) }); this.done = Math.min(9, progress.mC | 0); this.frame = 0; this.time = 0; this.fingers = new Map(); this.born = performance.now();
     this.page = FirstMenu.last ?? 4; this.sheet = 1; root.replaceChildren(); this.build();
   }
   build(keep = false) {
     this.waiting = false; if (!keep) { this.still(); this.film = null; } this.scene?.drop(); this.root.replaceChildren(); this.root.hidden = false; const s = this.scene = new Scene(this.root, this.stage, [0, 0, Screen.now.wide.W, 500]), on = this.root;
-    on.onpointerdown = e => this.down(e); on.onpointermove = e => this.move(e); on.onpointerup = e => this.up(e); on.onpointercancel = () => this.press(null); on.onclick = e => { if (!e.detail) this.click(e.target.closest('button')); };
+    on.onpointerdown = e => this.down(e); on.onpointermove = e => this.move(e); on.onpointerup = e => this.up(e); on.onpointercancel = e => { this.fingers.delete(e.pointerId); this.press(null); }; on.onclick = e => { if (!e.detail) this.click(e.target.closest('button')); };
     this.ready = this.stage.ready(FirstMenu.CLIP).then(() => { if (this.scene === s) this.show(this.page, this.sheet, keep); });
   }
   /** Lists what can be pressed: [path of its picture, data, name]. */
@@ -19,11 +19,11 @@ class FirstMenu {
     return tabs.concat((p.levels || []).map(([depth, level, name]) => [m + depth, level > 0 ? { level } : { sheet: -level }, T(name)]));
   }
   show(page = this.page, sheet = 1, keep = false) {
-    const s = this.scene, info = {}; this.page = page; this.sheet = sheet; s.clear(); this.held = null; if (!keep) this.frame = 0; const p = FirstMenu.FRAMES[page], kids = {};
+    const s = this.scene, info = {}; this.page = page; this.sheet = sheet; s.clear(); this.held = null; if (!keep) { this.frame = 0; this.fingers.clear(); } const p = FirstMenu.FRAMES[page], kids = {};
     if (page === 0) { for (let i = 1; i < 10; i++) info['mission' + i] = { frame: i <= this.done ? 3 : i === this.done + 1 ? 2 : 1 }; kids[4] = { kids: info }; }
     if (page === 4 && sheet === 1) kids[15] = { kids: { 1: { box: [0, 0, 316, 170], passing: true, paint: (x, m) => this.paint(x, m) } } };
     s.add('menu', FirstMenu.CLIP, undefined, { frame: sheet, kids: { mcPages: { frame: this.members ? 5 : p.frame, kids } } });
-    for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101) b.setAttribute('aria-disabled', true); }
+    for (const [path, data, name] of this.parts()) { const b = s.button(path, { ...data, path }, name, data.page !== undefined && sheet === 1 ? 40 : 0); if (data.page !== undefined) b.setAttribute('aria-selected', data.page === page); if (data.level > this.done + 101) b.setAttribute('aria-disabled', true); }
     if (keep) ; else if (page === 4 && sheet === 1) this.roll(); else this.still(); s.flush();
   }
   /** The old one stays until the new one can be drawn, or a tap in between would be lost. */
@@ -47,9 +47,10 @@ class FirstMenu {
     if (this.held) look(this.held, false); this.held = b; if (b) { look(b, true); this.over?.(); } this.scene.flush();
   }
   under(e) { const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('button'); return b && this.root.contains(b) ? b : null; }
-  down(e) { if (e.isPrimary) this.press(this.under(e)); }
-  move(e) { if (e.isPrimary && e.buttons) this.press(this.under(e)); }
-  up(e) { if (!e.isPrimary) return; const b = this.under(e), held = this.held; this.press(null); if (b && held && b.dataset.path === held.dataset.path) this.click(b); }
+  /** Each finger counts for itself, or a resting palm would block the others. Right after the menu came up, a tap was meant for what was there before. */
+  down(e) { if (performance.now() - this.born < 300) return; const b = this.under(e); this.fingers.set(e.pointerId, b?.dataset.path); this.press(b); }
+  move(e) { if (!this.fingers.has(e.pointerId)) return; const b = this.under(e); if (this.fingers.get(e.pointerId) === b?.dataset.path) return; this.fingers.set(e.pointerId, b?.dataset.path); this.press(b); }
+  up(e) { const b = this.under(e), path = this.fingers.get(e.pointerId); this.fingers.delete(e.pointerId); this.press(null); if (b && path && b.dataset.path === path) this.click(b); }
   click(b) {
     if (!b) return; const { page, level, sheet } = b.dataset; if (b.getAttribute('aria-disabled')) return; this.sound?.();
     if (this.waiting && level === undefined) { if (page !== undefined) FirstMenu.last = this.page = +page; this.sheet = +(sheet || 1); this.waiting = 'other'; return; } // shown as soon as the new pictures are there

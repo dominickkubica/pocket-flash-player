@@ -69,8 +69,11 @@ const Crisp = (() => {
   /** Never holds up the game: a phone that does not answer in time counts as having none. */
   const read0 = () => kept ||= Promise.race([Store.file(NAME).catch(() => null), new Promise(ok => setTimeout(ok, 3000))]).then(k => { have = k?.look === LOOK ? k.pictures : new Map(); });
   /** Tries that the phone cut short, by closing the page: after two of them the game's own pictures are used. */
-  const tries = { get n() { const t = Store.get('icons-tries'); return t?.look === LOOK ? t.n : 0; }, set n(n) { Store.set('icons-tries', { look: LOOK, n }); } };
-  const opened = () => { if (Crisp.on) tries.n = 0; };
+  const tries = { get n() { const t = Store.get('icons-cut'); return t?.look === LOOK ? t.n : 0; }, set n(n) { Store.set('icons-cut', { look: LOOK, n }); } };
+  /** A player who leaves in the middle of it cut nothing short. */
+  let open = false; const left = () => { if (open) { open = false; tries.n = Math.max(0, tries.n - 1); } };
+  if (typeof document !== 'undefined') { addEventListener('pagehide', left); document.addEventListener('visibilitychange', () => { if (document.hidden) left(); }); } // the worker has no page
+  const opened = () => { open = false; if (Crisp.on) tries.n = 0; };
   /** Finished structures get all the points a close look needs, the short building steps between them half as many. */
   const points = id => Icons.ALL.get(id).last ? 224 : 112;
   /** One worker makes these, one after the other. Gives what it made. */
@@ -84,7 +87,7 @@ const Crisp = (() => {
     if (busy || !have || !Crisp.on || !missing.size) return false; busy = true; let any = false;
     try {
       while (missing.size && free() && tries.n < 2) {
-        tries.n++; const jobs = [...missing].slice(0, BATCH), got = await work(jobs); if (!got.size) break; // the count stays: this phone cannot do it
+        tries.n++; open = true; const jobs = [...missing].slice(0, BATCH), got = await work(jobs); open = false; if (!got.size) break; // the count stays: this phone cannot do it
         for (const [id, bytes] of got) { have.set(id, bytes); missing.delete(id); } any = true; tries.n = 0;
         await Store.keep(NAME, { look: LOOK, pictures: have }).catch(() => {});
         for (const [id] of got) { made.delete(id); const icon = await get(id, null); if (icon) for (const image of shown.get(id) || []) image.icon = icon; shown.delete(id); }
@@ -94,7 +97,7 @@ const Crisp = (() => {
   }
   /** The sharp picture for structure picture `id` if it is ready, or null: then the game's own is shown. */
   async function get(id, image) {
-    if (Crisp.on === undefined) { Crisp.on = tries.n < 2; if (Crisp.on) tries.n++; } if (!Crisp.on) return null;
+    if (Crisp.on === undefined) { Crisp.on = tries.n < 2; if (Crisp.on) { tries.n++; open = true; } } if (!Crisp.on) return null;
     await read0();
     if (!have.has(id)) { if (image) { if (!missing.has(id)) missing.set(id, image); if (!shown.has(id)) shown.set(id, []); shown.get(id).push(image); } return null; }
     if (!made.has(id)) made.set(id, decode(have.get(id))); return made.get(id);

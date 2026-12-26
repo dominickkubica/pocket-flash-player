@@ -85,6 +85,7 @@ const FirstScreen = (() => {
     // ---- waves to send ----
     sends(ui, open) {
       const F = ui.fleet, W = id => ui.own.text(id), pick = (key, list) => list.map(([v, t, c = '']) => button(key, t, v, `aria-pressed="${F[key] === v}"${c && ` style="color:${c}"`}`)).join('');
+      ui.sending = !!open; if (ui.top.find('top.mcGoal.mcButton')) ui.top.set('top.mcGoal.mcButton', { frame: open ? 2 : 1 });
       if (!open) return this.card(ui, '', button('sends', W(PICK), '1'));
       const hide = button('sends', W(HIDE)), n = 40 + ui.sent.size * 10;
       if (ui.level === 11) return this.card(ui, `<div class="fleets">${FLEETS.map((t, i) => i ? button('wave', ui.sent.has(i) ? '<i>✓</i>' : `<b>${i === 6 ? n / 10 : n}</b> ${t}`, i, ui.sent.has(i) ? 'disabled' : `style="color:${SHIPS[i][1]}"`) : '').join('')}</div>`, hide);
@@ -103,7 +104,7 @@ const FirstScreen = (() => {
         case 'shut': this.card(ui, '', button('open', '?', '', 'aria-label="Mission"')); break;
         case 'open': this.remind(ui); break;
         case 'on': this.on(ui); break;
-        case 'sends': this.sends(ui, !!v); break;
+        case 'sends': this.sends(ui, !!v); break; case 'swap': this.sends(ui, !ui.sending); break;
         case 'wave': ui.sent.add(+v); ui.warn(+v, sim.send_wave(+v)); this.sends(ui, true); break;
         case 'ship': case 'size': case 'spread': F[first] = +v; this.sends(ui, true); break;
         case 'send': { const n = (F.ship === 6 ? [2, 5, 10] : [25, 50, 100])[F.size]; sim.send_ships(F.ship, n, F.way - 90, F.spread); ui.warn(F.ship, n); F.cool = COOL; F.turns = sim.read(2); this.cool(ui); }
