@@ -71,16 +71,16 @@ const PhoneLayout=(()=>{
  const put=(depth,id,m={sx:1,sy:1,x:0,y:0})=>tag(26,Uint8Array.from([6,depth&255,depth>>8,id&255,id>>8,...matrix(m)]));
  function stage(b,w,h){const o=bits();o.w(17,5);o.w(0,17);o.w(w*20,17);o.w(0,17);o.w(h*20,17);const s=head(b);return setLen(cat([b.subarray(0,8),Uint8Array.from(o.out()),b.subarray(s-4,s),walk(b,s,b.length,c=>c===9?tag(9,Uint8Array.of(0,0,0)):undefined)]))}
  /* Structure buttons: two columns against the right edge, E columns clear of it. The buttons are 55 x 72 in the original. */
- const grid=(W,L,R,E)=>{const T=(W-L-R)/700,top=25*T+4,step=(500-top)/4,S=(step-3)/70,cell=55*S+2;return{T,top,step,S,cell,x:W-E-2*cell}};
+ const grid=(W,L,R,E,P=0)=>{const T=(W-L-R)/700,top=P+25*T+4,step=(500-top)/4,S=(step-3)/70,cell=55*S+2;return{T,top,step,S,cell,x:W-E-2*cell}};
  const slot=(x,y,g)=>{const c=Math.floor((x-g.x)/g.cell),r=Math.floor((y-g.top)/g.step),n=r*2+c;return c>=0&&c<2&&r>=0&&n<7?{c,r,info:(y-g.top)/g.step-r>.66}:null};
  /* What a tap at x,y hits: null, or whether it is the Info strip, plus the point to press. Info is easier to hit than it looks. */
- const hit=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),s=slot(x,y,g);return s&&{info:s.info,x:g.x+(s.c+.5)*g.cell,y:g.top+s.r*g.step+(s.info?61:25)*g.S}};
+ const hit=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E,w.P),s=slot(x,y,g);return s&&{info:s.info,x:g.x+(s.c+.5)*g.cell,y:g.top+s.r*g.step+(s.info?61:25)*g.S}};
  /* Actions for the selected structure take the place of the structure buttons, large and well apart. They are 90 x 20 in the original. */
  const ACT={mcMiners:216,mcPulser:216,mcMissiles:216,mcPlasma:290,mcUpgrade:290,mcRecycle:400},AS=1.9;
  const actX=(W,E)=>W-E-10-90*AS;
  const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[216,290,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
  /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
- const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st+148&&y>360)};
+ const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E,w.P),st=w.L+182;return x>g.x-4||y<(w.P||0)+25*g.T||(x<st+148&&y>360)};
  /* Skip the publisher's logo film: keep only its first frame's stop and its last frame's script, which tells the game it has finished. */
  function intro(b){
   const s=head(b),gone=new Uint8Array(0);
@@ -105,7 +105,7 @@ const PhoneLayout=(()=>{
  /* A drag on the map is sent to an invisible area far off the left of the stage, so it also works when it starts on a structure. */
  const PAD=-20000;
  /* L and R are the widths to keep clear of the notch and corners. */
- function game(b,{W,L,R,E}){
+ function game(b,{W,L,R,E,P=0}){
   b=b.slice();camera(b);
   let clicks=null;const s=head(b),off=(W-700)/2,wide=W/700,ids={},ex={},full=new Set(),box={},parts={},at={},kind={};
   each(b,s,b.length,(c,q,n)=>{
@@ -115,7 +115,7 @@ const PhoneLayout=(()=>{
    else if(c===2||c===22||c===32||c===83){const r=rd(b,q+2),k=r.r(5),v=[r.r(k,1),r.r(k,1),r.r(k,1),r.r(k,1)].map(x=>x/20);box[u16(b,q)]=v;if(Math.abs(v[0])<1&&Math.abs(v[1]-700)<1&&Math.abs(v[2])<1&&Math.abs(v[3]-500)<1)full.add(u16(b,q))}
    else if(c===39){const l=[];let fr=1;each(b,q+4,n,(c2,q2)=>{if(c2===1)fr++;if(isPlace(c2)){const o=place(b,q2,c2);l.push(o.id);(parts[u16(b,q)]??=[]).push({...o,fr})}});if(l.length===1&&full.has(l[0]))full.add(u16(b,q))}
   });
-  const g=grid(W,L,R,E),{T,top}=g,ST=L+182,IN=ST+146;
+  const g=grid(W,L,R,E,P),{T,top}=g,ST=L+182,IN=ST+146;
   const order=['bRelay','bMiner','bEnergy','bStore','bRepair','bLaser','bRocket'];
   /* The structure buttons share one face, in an enabled and a disabled colour. */
   const kid=(id,fr,n=0)=>(parts[id]||[]).filter(o=>o.fr===fr&&o.id)[n]?.id,swap={},dark=new Set();
@@ -148,7 +148,7 @@ const PhoneLayout=(()=>{
   const TAP=60,up=354/T-374,faces={};let spare=60020;
   const face=(id,w,h,z,at)=>{if(!id||faces[id])return;const pad=Math.max(0,(TAP/z-h)/2),[dx,dy]=at(pad);faces[id]={w,h,pad,dx,dy,up:spare++,on:spare++}};
   const zg=Math.min(1.3,(g.x-L-16)/611,(466-top)/314),ob=box[(parts[win.o]||[]).find(p=>box[p.id]&&kind[p.id]!==11)?.id]||[0,700,0,500],zo=Math.min(1.15,(476-top)/382);
-  const VIEW={options:[W/2-(ob[0]+ob[1])/2*zo,(top+480)/2-245*zo,zo],gameOver:[(L+g.x-611*zg)/2-45*zg,(top+478)/2-194*zg,zg],missionReminder:[L,0,T]};
+  const VIEW={options:[W/2-(ob[0]+ob[1])/2*zo,(top+480)/2-245*zo,zo],gameOver:[(L+g.x-611*zg)/2-45*zg,(top+478)/2-194*zg,zg],missionReminder:[L,P,T]};
   const okId=(parts[win.o]||[]).find(p=>!p.name&&kind[p.id]===39&&p.m)?.id,tick=child(win.o,'mcSM');face(okId,50,30,zo,p=>[-6,1-p]);
   for(const p of parts[msg]||[])if(kind[p.id]===39&&p.m?.y===280)face(p.id,p.name?170:p.m.x>200?50:60,30,zg,p=>[0,-p]);
   face((parts[win.r]||[]).find(p=>p.fr===1&&kind[p.id]===39)?.id,155,30,T,()=>[0,up+4]);
@@ -160,7 +160,7 @@ const PhoneLayout=(()=>{
   delete swap[undefined];delete swap.NaN;
   /* Black lettering would vanish on the dark buttons. */
   const light=(q,n)=>{const r=rd(b,q+2),k=r.r(5);r.r(k);r.r(k);r.r(k);r.r(k);const m=rd(b,r.end());if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}const j=m.r(5);m.r(j);m.r(j);const o=b.slice(q,n);for(let i=m.end()+2-q;i<o.length-6;i++)if((o[i]&0xf4)===0x84){const c=i+(o[i]&8?3:1);if(!o[c]&&!o[c+1]&&!o[c+2])o.set([230,235,242],c)}return tag(11,o)};
-  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+L,y:o.m.y-6}})[o.name]||(full.has(o.id)?{sx:wide}:null));
+  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,y:o.m.y+P,sx:T,sy:T},mcMinimap:{x:o.m.x+L,y:o.m.y-6}})[o.name]||(full.has(o.id)?{sx:wide}:null));
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
    if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
    if(o.name==='mcInfo')return{x:g.x-404,y:0};

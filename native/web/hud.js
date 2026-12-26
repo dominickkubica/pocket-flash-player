@@ -26,18 +26,19 @@ class Hud {
   /** After the size of the screen changed; `stage` is laid out for the new one. */
   async layout(stage) {
     if (stage) this.stage = stage; const at = this.at = {}; for (const c of this.stage.children(Stage.ROOT, { frame: 2 })) at[c.name] = c; await this.stage.ready(at.mcUI.id, at.mcUItop.id, at.mcMinimap.id, at.mcGraph.id, Hud.NOTE, Hud.WARN, Hud.END, Hud.SETUP);
-    const S = Screen.now; for (const [k, v] of Object.entries({ left: Math.max(S.l, 8), right: 8, low: 6, top: 0, bar: 30, cards: 110, cell: 90, wide: 70, across: S.w })) this.root.style.setProperty('--' + k, v.toFixed(1) + 'px');
+    const S = Screen.now; for (const [k, v] of Object.entries({ left: Math.max(S.l, 8), right: 8, low: 6, top: S.top || 0, bar: 30, cards: 110, cell: 90, wide: 70, across: S.w })) this.root.style.setProperty('--' + k, v.toFixed(1) + 'px');
     this.rules.hair(S.fine); this.camera.changed = true; this.build(); this.frame(0);
   }
   build() {
     this.pieces = null; const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
     const scene = area => new Scene(root, stage, area), box = (where, data, label) => this.top.button(where, data, label);
-    this.top = scene([0, 0, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357 - P.up, Math.max(V.L + 632, 702, V.L + 727), 143 + P.up]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
+    const over = V.P || 0; if (over) { const e = document.createElement('div'); e.style.cssText = `position:absolute;left:0;top:0;width:100%;height:${Math.ceil(over * Screen.now.cy)}px;background:#000`; root.append(e); }
+    this.top = scene([0, over, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357 - P.up, Math.max(V.L + 632, 702, V.L + 727), 143 + P.up]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
     const mini = this.stage.bounds(at.mcMinimap.id, s.mini, at.mcMinimap.m); this.mini = scene([at.mcMinimap.m[4] - 87, at.mcMinimap.m[5] - 62, 175, 125]).add('map', at.mcMinimap.id, at.mcMinimap.m, s.mini); root.insertBefore(this.squares = document.createElement('canvas'), this.mini.canvas); this.stale = true; this.right = scene([g.x - 6, g.top - 4, V.W - g.x + 6, 504 - g.top]).add('ui', at.mcUI.id, at.mcUI.m, s.right); this.crisp();
     // What no finger goes through to the map: the top bar and the panels.
     const block = (x, y, w, h) => { const e = document.createElement('div'); e.style.cssText = `position:absolute;left:${x * Screen.now.cx}px;top:${y * Screen.now.cy}px;width:${w * Screen.now.cx}px;height:${h * Screen.now.cy}px`; root.append(e); return e; };
-    block(0, 0, V.W, 25 * g.T); block(P.left - 2, 362 - P.up, 184, 132); block(...P.stock); this.panelBlock = block(P.panel, 362 - P.up, 290, 132); this.panelBlock.hidden = s.left.frame < 3; const map = block(at.mcMinimap.m[4] - 85, at.mcMinimap.m[5] - 60, 170, 120); map.dataset.map = '';
-    const low = Math.max(25 * g.T, 44 / Screen.now.cy), T = id => this.own.text(id), bar = (path, data, name) => { const b = this.top.rect(path); return box([b[0], 0, b[2], low], { ...data, look: path }, name); };
+    block(0, 0, V.W, over + 25 * g.T); block(P.left - 2, 362 - P.up, 184, 132); block(...P.stock); this.panelBlock = block(P.panel, 362 - P.up, 290, 132); this.panelBlock.hidden = s.left.frame < 3; const map = block(at.mcMinimap.m[4] - 85, at.mcMinimap.m[5] - 60, 170, 120); map.dataset.map = '';
+    const low = over + Math.max(25 * g.T, 44 / Screen.now.cy), T = id => this.own.text(id), bar = (path, data, name) => { const b = this.top.rect(path); return box([b[0], 0, b[2], low], { ...data, look: path }, name); };
     this.speeds = [['s0', 0, 1284], ['s1', .5, 1280], ['s2', 1, 1288], ['s3', 4, 1275]].map(([k, v, id]) => { s.top.kids.mcSpeeds.kids[k] ??= {}; return bar('top.mcSpeeds.' + k, { act: 'speed', v }, T(id)); });
     for (const k of ['bQuit', 'bRestart']) s.top.kids[k] ??= {}; const was = this.asked; this.asked = ''; s.top.kids.bQuit.frame = s.top.kids.bRestart.frame = 1; bar('top.bQuit', { act: 'ask', v: 'quit' }, T(1301)); bar('top.bRestart', { act: 'ask', v: 'restart' }, T(1293)); bar('top.40', { act: 'setup' }, T(1306));
     this.shop = Hud.CARDS.map(([name, , , label], i) => { const r = g.top + (i >> 1) * g.step, c = g.x + (i % 2) * g.cell, b = this.right.button([c, r, c + g.cell, r + g.step], { act: 'build', build: i, look: 'ui.' + name }, T(label)); b.strip = (r + .66 * g.step) * Screen.now.cy; return b; });
@@ -113,7 +114,8 @@ class Hud {
   panel() {
     if (!this.chosen) return; const s = this.about = this.rules.selected(); if (!s) return this.select(0); const n = Hud.n, i = Math.trunc, set = (k, text) => this.ui(k, { text }), show = (k, on) => { this.ui('mcTxt' + k, { hide: !on }); this.ui('mcBar' + k, { hide: !on }); }, bar = (k, v) => this.long(this.left, `ui.mcBar${k}.bar`, Math.max(0, Math.min(100, v)));
     const page = s.kind === 'asteroid' ? 3 : s.kind === 'laser' ? [6, 11, 12][s.sub] : { relay: 4, miner: 5, launcher: 7, store: 8, solar: 9, repair: 10 }[s.kind]; if (!page) return this.select(0); this.page(page);
-    if (page === 3) { const e = i(s.energy); set('mcTitle', `${n(s.size)} ton Asteroid`); set('mcTxtB', e + ' minerals'); set('mcTxtF', s.energy > 0 ? '' : 'Mined dry'); bar('B', 100 / i(s.full) * e); return; }
+    if (page === 3) { const e = i(s.energy); set('mcTitle', `${n(s.size)} ton Asteroid`); set('mcTxtB', e + ' minerals'); set('mcTxtF', s.energy > 0 ? '' : 'Mined dry'); bar('B', 100 / i(s.full) * e); this.ui('mcBarB', { sx: 2.65 }); /* the original's panel is wider than ours, and its bar 3.75 */ return; }
+    this.ui('mcBarB', { sx: undefined });
     const L = n(s.level); set('mcTitle', { 4: 'Energy Relay', 5: 'Mineral Miner Level ' + L, 6: 'Basic Laser', 7: 'Missile Launcher ' + L, 8: 'Energy Store Level ' + L, 9: 'Solar Station ' + L, 10: 'Repair Station Level ' + L, 11: 'Pulse Laser ' + L, 12: 'Tactical High Energy Laser Level ' + L }[page]);
     const built = page === 4 ? 100 / s.target * s.built : 100 / (s.lastTarget - s.target) * (s.lastTarget - s.built), life = 100 / s.maxLife * s.life, low = s.low > 0 ? 'Energy low!' : ''; show('A', i(built) < 100); if (i(built) < 100) { set('mcTxtA', `Construction ${i(built)}%`); bar('A', built); } set('mcTxtC', 'Health ' + i(s.life)); show('C', true); bar('C', life);
     const power = ![4, 7, 10].includes(page); show('B', power); if (power) { set('mcTxtB', 'Energy ' + (page === 5 || page === 6 ? n(s.energy) : i(s.energy))); bar('B', i(s.kind === 'laser' ? 100 / (s.needed / 2) * s.energy : 100 / s.full * s.energy)); }
@@ -177,9 +179,9 @@ class Hud {
 
   // ---- the reminder of each mission ----
   remind(n, folded = false) {
-    this.reminder?.drop(); this.told = n; this.folded = folded; this.fold = 1; const [X, Y, Z] = this.places.VIEW.missionReminder, m = [Z, 0, 0, Z, X, Y], s = folded ? { frame: 10, kids: { 1: { frame: 1 } } } : { frame: n, kids: {} };
+    this.reminder?.drop(); this.told = n; this.folded = folded; this.fold = 1; const [X, Y, Z] = this.places.VIEW.missionReminder, m = [Z, 0, 0, Z, X, folded ? Y : 0], s = folded ? { frame: 10, kids: { 1: { frame: 1 } } } : { frame: n, kids: {} };
     const a = this.stage.bounds(Hud.NOTE, folded ? { frame: 10, kids: { 1: { frame: 20 } } } : s, m, true), r = this.reminder = new Scene(this.root, this.stage, [a[0] - 2, Math.max(0, a[1] - 2), a[2] - a[0] + 4, a[3] - Math.max(0, a[1] - 2) + 4]).add('w', Hud.NOTE, m, s);
-    if (folded) { const b = r.button([a[0], 0, Math.max(a[2], a[0] + 46 / Screen.now.cx), Math.max(a[3], 44 / Screen.now.cy)], { act: 'open', look: 'w.1', fixed: 1 }, 'Mission'); b.scene = r; } else { const e = document.createElement('div'); e.style.cssText = r.canvas.style.cssText.replace('pointer-events: none', ''); this.root.insertBefore(e, r.canvas.nextSibling); r.buttons.push(e); const b = r.button('w.4', { act: 'shut', look: 'w.4' }, this.own.text(1035)); b.scene = r; }
+    if (folded) { const b = r.button([a[0], 0, Math.max(a[2], a[0] + 46 / Screen.now.cx), Math.max(a[3], (Screen.now.wide.P || 0) + 44 / Screen.now.cy)], { act: 'open', look: 'w.1', fixed: 1 }, 'Mission'); b.scene = r; } else { const e = document.createElement('div'); e.style.cssText = r.canvas.style.cssText.replace('pointer-events: none', ''); this.root.insertBefore(e, r.canvas.nextSibling); r.buttons.push(e); const b = r.button('w.4', { act: 'shut', look: 'w.4' }, this.own.text(1035)); b.scene = r; }
   }
 
   // ---- carrying a station ----

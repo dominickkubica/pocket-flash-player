@@ -30,12 +30,12 @@ const FirstScreen = (() => {
       { text: 1019, done: ui => built(ui, 'miner').some(n => n.built > 0), after: { relay: false } },
       { text: 1020, done: ui => ui.about?.kind === 'asteroid' },
       { text: 1021 },
-      { text: 1022, can: { miner: true, relay: true }, done: ui => { const l = built(ui, 'miner'); return l.length > 2 && l.every(n => n.built > 0); } },
+      { text: 1022, can: { miner: true, relay: true }, done: ui => { return built(ui, 'miner').filter(n => n.built > 0).length > 2; } },
       { text: 1023, done: ui => ui.about?.kind === 'solar' },
       { text: 1025, done: ui => built(ui, 'solar').some(n => n.level === 2) },
       { text: 1026 },
       { text: 1027, begin: ui => { ui.camera.fixed = false; }, done: ui => { const c = ui.mission.camera; return Math.abs(c.x) > 250 || Math.abs(c.y) > 100; } },
-      { text: 1028, hint: 'On a touch screen: pinch with two fingers.', begin: ui => { ui.camera.sized = false; }, done: ui => ui.mission.camera.zoom < 70 },
+      { text: 1028, begin: ui => { ui.camera.sized = false; }, done: ui => ui.mission.camera.zoom < 70 },
       { text: 1029 },
     ]],
     2: [986, [
@@ -53,6 +53,8 @@ const FirstScreen = (() => {
       { text: 999 },
     ]],
   };
+  /** The lessons speak of a mouse and of the original's places. */
+  const TOUCH = [[/first click on the miner icon at the bottom of your screen/i, 'first tap the miner icon at the right of your screen'], [/by moving your mouse and clicking/i, 'by tapping there'], [/from the bottom of the screen/i, 'at the right of the screen'], [/ You can also use the arrow.*$/, ''], [/ also zoom in and out by using the mouse wheel.*keyboard\./i, ' also zoom in and out by pinching with two fingers.'], [/\bclicking\b/g, 'tapping'], [/\bclick\b/g, 'tap'], [/\bClick\b/g, 'Tap']];
   const KIND = { relay: 0, solar: 1, store: 2, repair: 3, laser: 4, launcher: 5, miner: 6 };
 
   const screen = {
@@ -72,9 +74,9 @@ const FirstScreen = (() => {
     // ---- training ----
     teach(ui, i) {
       const [head, steps] = LESSONS[ui.level], s = steps[i]; ui.lesson = { i, seen: false }; if (s.can) this.allow(ui, s.can);
-      this.card(ui, `<b>${ui.html(head, ui.own)}</b><p>${ui.own.lines(s.text).map(l => l.map(r => r.text).join('')).join(' ').replace(/\s+/g, ' ')}</p>${s.hint ? `<p>${s.hint}</p>` : ''}${s.done ? '' : button('on', ui.own.text(OK), '', 'class="go"')}`); s.begin?.(ui);
+      this.card(ui, `<b>${ui.html(head, ui.own)}</b><p>${ui.own.lines(s.text).map(l => l.map(r => r.text).join('')).join(' ').replace(/\s+/g, ' ').replace(/^.*$/, t => TOUCH.reduce((t, [a, b]) => t.replace(a, b), t))}</p>${s.done ? '' : button('on', ui.own.text(OK), '', 'class="go"')}`); s.begin?.(ui);
     },
-    allow(ui, change) { for (const k in change) ui.can[KIND[k]] = change[k]; ui.offer(ui.can); },
+    allow(ui, change) { for (const k in change) ui.can[KIND[k]] = change[k]; ui.offer(ui.can); if (ui.carrying && Object.values(change).includes(false)) ui.stopCarry(); } /* a second one still in hand would take the next taps */,
     on(ui) {
       const steps = LESSONS[ui.level][1], { i } = ui.lesson; if (steps[i].after) this.allow(ui, steps[i].after); if (i + 1 < steps.length) return this.teach(ui, i + 1);
       ui.lesson = null; this.card(ui, ''); ui.mission.sim.finish(); ui.refresh();

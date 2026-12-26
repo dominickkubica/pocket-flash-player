@@ -33,3 +33,11 @@ html,body{margin:0;height:100%;min-height:100vh;/* or iOS cuts the page off abov
 .fine{display:flex}#play .fine button{min-width:84px;height:44px;padding:0 14px;border:1px solid #28334a;background:#141b2c;color:#a9b4c8;font-weight:600}#play .fine button:first-child{border-radius:12px 0 0 12px}#play .fine button:last-child{border-radius:0 12px 12px 0;border-left:0}
 #play .fine button[aria-checked=true]{background:#3b7ded;border-color:#3b7ded;color:#fff}
 .fine-row{display:flex;flex-direction:column;justify-content:space-between}.fine-row b{color:#ff0;font:700 11.5px/1 "Trebuchet MS",-apple-system,system-ui,sans-serif}#play .fine-row .fine button{height:44px;min-width:72px;padding:0 8px;font-size:14px}
+
+/* The rule for all buttons above took the look from those on the cards: OK was only a word. */
+#play .ui .extra button{padding:0 10px;border-radius:12px;background:var(--panel);border:1px solid var(--edge);font-size:15px;font-weight:600}#play .ui .extra button.go{background:var(--accent);border-color:#6b9ff5;color:#fff}#play .ui .extra .down{background:#28334a}#play .ui .extra .go.down{background:#6b9ff5}
+#play .ui .extra :is(.fleets,.row3,.row5) button{padding:0 6px;font-size:13.5px;border-radius:9px;background:#18213a}#play .ui .extra [aria-pressed=true]{border-color:#6b9ff5;background:var(--accent)}
+/* Narrow enough to leave what the lesson is about uncovered. */
+#play .ui.lesson:not(.up) .card-text{width:min(362px,calc(var(--across,100vw)/2 - var(--left) - 38px))}
+/* Fingers go through a lesson's words to the map, or a pinch with one finger on them does nothing. */
+#play .ui.lesson .extra,#play .ui.lesson .card-text{pointer-events:none}#play .ui.lesson .extra button{pointer-events:auto}

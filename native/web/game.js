@@ -122,7 +122,7 @@ const Game = (() => {
   }
 
   // ---- the round button in the corner, and what it opens ----
-  function corner() { const S = Screen.now; if (!S) return; for (const [k, v] of Object.entries({ 'free-l': S.l, 'free-r': S.r, 'free-b': S.b, 'beside-dot': S.turned && S.l > 20 ? 46 : 0 })) box.style.setProperty('--' + k, v + 'px'); const dot = $('dot'), top = (25 * (S.wide.W - S.wide.L - S.wide.R) / 700 / 500) * S.h + 4, left = S.turned && S.l > 20 ? S.l + 2 : 4; dot.style.top = top + 'px'; dot.style.left = left + 'px'; Object.assign($('tools').style, { top: top + 2 + 'px', left: Math.max(S.l, left + 46) + 6 + 'px' }); }
+  function corner() { const S = Screen.now; if (!S) return; for (const [k, v] of Object.entries({ 'free-l': S.l, 'free-r': S.r, 'free-b': S.b, 'beside-dot': S.turned && S.l > 20 ? 46 : 0 })) box.style.setProperty('--' + k, v + 'px'); const dot = $('dot'), top = (S.top || 0) + (25 * (S.wide.W - S.wide.L - S.wide.R) / 700 / 500) * S.h + 4, left = S.turned && S.l > 20 ? S.l + 2 : 4; dot.style.top = top + 'px'; dot.style.left = left + 'px'; Object.assign($('tools').style, { top: top + 2 + 'px', left: Math.max(S.l, left + 46) + 6 + 'px' }); }
   const sheet = on => { if ($('sheet').hidden !== on) return; $('sheet').hidden = !on; last = 0; if (on) { if (state === 'play') ui?.stopCarry?.(); loudness(); } sound?.pause(on); };
   /** Volume and music, the same for both games. */
   const loudness = () => { const s = ui?.settings; $('mSound').hidden = !s; if (!s) return; $('mVolume').value = s.volume; $('mMusic').setAttribute('aria-checked', !!s.music); };
