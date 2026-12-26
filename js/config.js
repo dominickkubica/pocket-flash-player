@@ -5,6 +5,6 @@
 const $=id=>document.getElementById(id);
 const CDN='storage.cloud.casualcollective.com',API='widget.casualcollective.com';
 const GAMES={
- tsg:{name:'The Space Game',gid:'10',root:'games/thespacegame.swf',ver:'83',code:'TheSpaceGame',file:'thespacegame',stage:725,rows:500,tall:700},
+ tsg:{name:'The Space Game',gid:'10',root:'games/thespacegame.swf',ver:'83',code:'TheSpaceGame',file:'thespacegame',stage:725,rows:500,tall:700,native:true},
  missions:{name:'The Space Game: Missions',gid:'16',root:'games/tsgmissions.swf',ver:'16',code:'TSGMissions',file:'tsgmissions',stage:525,rows:500}
 };

@@ -24,6 +24,7 @@ Plain scripts with no build step. They share one global scope and load in this o
 | `js/keys.js` | Side buttons and the in-game menu |
 | `js/touch.js` | Turns touches into mouse input |
 | `js/main.js` | Start-up |
+| `native/` | The Space Game rebuilt without Flash: rules in WebAssembly, drawing in WebGL 2. It reads the game file kept by this player |
 
 After changing any file, bump `VERSION` in `sw.js`, and list new files there.
 
