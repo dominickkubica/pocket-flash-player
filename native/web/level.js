@@ -1,7 +1,7 @@
 // Starts a mission the way the game does: its own setup script picks waves, minerals, asteroids and stations.
 'use strict';
 const Level = (() => {
-  if (typeof Script === 'undefined') globalThis.Script = require('./script.js');
+  if (typeof Script === 'undefined') globalThis.Script = require('./script.js'); if (typeof Tenth === 'undefined') globalThis.Tenth = require('./tenth.js');
   const { Thing, List, number, text } = Script;
   const KINDS = ['buildingRelay', 'buildingEnergy', 'buildingStore', 'buildingRepair', 'buildingLaser', 'buildingRocket', 'buildingMiner', 'warpgateconstruct', 'superminermine', 'superminerdeconstruct', 'spacestationconstructA', 'empbuilding', 'superminerconstruct', 'jumpship', 'warpgate', 'largeasteroid'];
   /** Counters that the rules keep, by their number in sim/src/ffi.rs. */
@@ -66,10 +66,11 @@ const Level = (() => {
       const place = sim.rng_state(), turn = CARRIED.map(k => sim.read(k)); sim.reset(); turn.forEach((v, i) => sim.preset(CARRIED[i], v)); sim.set_rng(place); if (!missions) sim.set_first(100 + id);
       mission = { planets: [], stars: [], built: [], background: 1 }; if (missions) { missions.get('_difficulty').v = difficulty; missions.get('_missionID').v = 100 + id; }
       vm.call(root.get('ASlevels'), 'setup', 100 + id, again); planets();
-      const waves = (root.get('_waves')?.a || []).map(w => Array.from({ length: 6 }, (_, i) => number(w.a[i]))), b = new Float64Array(sim.memory.buffer, sim.buffer(), 65536);
+      const tenth = !missions && id === Tenth.ID; // the original's formulas made its field; it knows no waves for it
+      const waves = tenth ? Tenth.waves(sim.random(360)) : (root.get('_waves')?.a || []).map(w => Array.from({ length: 6 }, (_, i) => number(w.a[i]))), b = new Float64Array(sim.memory.buffer, sim.buffer(), 65536);
       const type = counter('_levelType'); b.set([type, counter('_waveSpread'), counter('_goal'), difficulty, 0, 0, waves.length]); waves.forEach((w, i) => b.set(w, 7 + i * 6)); sim.set_level();
       for (const k in COUNTERS) sim.preset(COUNTERS[k], counter(k));
-      return { id, difficulty, type, waves, stars: mission.stars, background: mission.background, name: missions ? text(root.get('_levelName')) : text(title.get('htmlText')), show: mission.show, look: root.get('mcClicks').get('mapTarget')?.a.map(number), aim: text(root.get('_levelDescription')), minerals: counter('_minerals'), goal: counter('_goal'),
+      return { id, difficulty, type, waves, stars: mission.stars, background: mission.background, name: missions ? text(root.get('_levelName')) : text(title.get('htmlText')), show: tenth ? 2 : mission.show, look: root.get('mcClicks').get('mapTarget')?.a.map(number), aim: text(root.get('_levelDescription')), minerals: counter('_minerals'), goal: counter('_goal'),
         // Which stations may be built, by their number; only the training levels of The Space Game leave some out.
         can: KINDS.slice(0, 7).map(k => missions ? true : !!root.get('_build' + k.slice(8))) };
     }

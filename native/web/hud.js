@@ -14,7 +14,7 @@ class Hud {
     const note = m?.replay && this.told ? [this.told, this.folded] : null; if (m) this.level = 100 + m.id; this.rules.hair(Screen.now?.fine || 1); const L = this.level; this.shift = false; this.stopCarry(); this.touch.reset(); this.can = m?.can;
     Object.assign(this, { steps: 0, clock: 0, chosen: 0, about: null, carrying: null, multi: false, wave: -1, window: '', sold: { t: -1e9 }, warnings: [], flash: new Map(), often: 1, seen: null, alert: 0, asked: '', told: 0, fell: 0, hud: this.rules.hud(), was: 'space' });
     // What each part of the original's screen shows, by the names it has there.
-    const goal = L < 3 ? 4 : L === 11 ? 3 : (L > 7 && L < 11) || L === 13 || L === 103 || L === 106 || L === 109 ? 2 : 1;
+    const goal = L < 3 ? 4 : L === 11 ? 3 : (L > 7 && L < 11) || L === 13 || L === 103 || L === 106 || L === 109 || L === 110 ? 2 : 1;
     this.s = { top: { kids: { mcGoal: { frame: goal, kids: { mcCounterTxt: { text: '00:00' }, mcMinerals: { kids: { bar: { sx: 0 }, alert: { frame: 1 } } }, mcButton: { frame: 1 } } }, mcSpeeds: { kids: {} } } }, left: { frame: 1, kids: {} }, right: { frame: 1, kids: {} }, mini: { kids: { mcMap: { hide: true }, mcFrame: {} } } };
     // Nothing of the last level's lesson or fleet stays, and the map can be moved again.
     this.camera.fixed = this.camera.sized = false; this.lesson = this.fleet = this.sent = null; this.root.classList.remove('told-left', 'told-wide', 'lesson'); if (this.el) { this.el.extra.className = 'extra'; this.el.extra.hidden = true; this.el.extra.replaceChildren(); }
@@ -92,7 +92,7 @@ class Hud {
   }
   goal(h) {
     const L = this.level, t = clock(h.time), set = (k, text) => this.top.set('top.mcGoal.' + k, { text }); set('mcTitleTxt', this.options.title || '');
-    if (L < 3) return; if (L === 103 || L === 109) set('mcCounterTxt', 'Survive for ' + clock(Math.max(0, (L === 103 ? 600 : 1200) - h.time))); else if (L === 106) set('mcCounterTxt', h.time < 180 ? 'Mother ships detected ' + clock(180 - h.time) : 'Defend!'); else if (L > 7 && L < 11) set('mcCounterTxt', 'Survived for ' + t);
+    if (L < 3) return; if (L === 103 || L === 109 || L === 110) set('mcCounterTxt', 'Survive for ' + clock(Math.max(0, (L === 103 ? 600 : L === 109 ? 1200 : Tenth.SECONDS) - h.time))); else if (L === 106) set('mcCounterTxt', h.time < 180 ? 'Mother ships detected ' + clock(180 - h.time) : 'Defend!'); else if (L > 7 && L < 11) set('mcCounterTxt', 'Survived for ' + t);
     else if (L === 13) set('mcCounterTxt', t); else if (L === 11) { set('mcCounterATxt', this.mission.sim.read(15) + '/6 waves'); set('mcCounterTxt', t); }
     else { const p = Math.min(100, 100 / h.goal * h.mined), i = Math.trunc(p); set('mcCounterTxt', 'Time taken: ' + t); set('mcCounterBTxt', L === 12 ? i + '% complete' : `${Hud.n(Math.min(h.mined, h.goal))} mined [${i}%]`); this.long(this.top, 'top.mcGoal.mcMinerals.bar', p); if (i === 50 || i === 90) this.alert = 1; }
   }
@@ -180,7 +180,7 @@ class Hud {
 
   // ---- the reminder of each mission ----
   remind(n, folded = false) {
-    this.reminder?.drop(); this.told = n; this.folded = folded; this.fold = 1; const [X, Y, Z] = this.places.VIEW.missionReminder, m = [Z, 0, 0, Z, X, Y], s = folded ? { frame: 10, kids: { 1: { frame: 1 } } } : { frame: n, kids: {} };
+    this.reminder?.drop(); this.told = n; this.folded = folded; this.fold = 1; const [X, Y, Z] = this.places.VIEW.missionReminder, m = [Z, 0, 0, Z, X, Y], s = folded ? { frame: 10, kids: { 1: { frame: 1 } } } : { frame: Tenth.note(n), kids: {} };
     const a = this.stage.bounds(Hud.NOTE, folded ? { frame: 10, kids: { 1: { frame: 20 } } } : s, m, true), r = this.reminder = new Scene(this.root, this.stage, [a[0] - 2, Math.max(0, a[1] - 2), a[2] - a[0] + 4, a[3] - Math.max(0, a[1] - 2) + 4]).add('w', Hud.NOTE, m, s);
     if (folded) { const b = r.button([a[0], 0, Math.max(a[2], a[0] + 46 / Screen.now.cx), Math.max(a[3], 44 / Screen.now.cy)], { act: 'open', look: 'w.1', fixed: 1 }, 'Mission'); b.scene = r; } else { const e = document.createElement('div'); e.style.cssText = r.canvas.style.cssText.replace('pointer-events: none', ''); this.root.insertBefore(e, r.canvas.nextSibling); r.buttons.push(e); const b = r.button('w.4', { act: 'shut', look: 'w.4' }, this.own.text(1035)); b.scene = r; }
   }
@@ -301,7 +301,8 @@ class Hud {
       5: ['Level Complete!', `You have completed the "Hard" level!${two}Think you can complete "Madness"?${two}${facts}`], 6: ['Level Complete!', `You have completed the "Madness" level!${two}Check out the "Survivor", "Wave" and "Speed Miner" modes.${two}${facts}`], 11: ['Wave Mode Completed!', `You have survived all the waves!${two}${facts}`],
       12: ['100% Complete!', `You have completed the Speed Miner bonus mode in ${t}${two}The key to a good time is to never run low on energy and to build A LOT of upgraded miners. Never keep minerals in the bank, spend them as quickly as you can on miners!`],
       103: ['Mission Complete!', `You survived for 10 minutes, well done! I think you are ready for the next mission.${two}${facts}`], 106: ['Mission Complete!', `You defended yourself against the Mother ships, watch out for them in future missions!${two}${facts}`],
-      109: ['Mission Complete!', 'You survived for 20 minutes with the full force of the enemy attacking you! If you want more of a challenge check out the Mining and Survival modes in the main menu.'] }[L] || ['Mission Complete!', `You reached your mining goal in ${t}${two}${facts}`];
+      109: ['Mission Complete!', 'You survived for 20 minutes with the full force of the enemy attacking you! If you want more of a challenge check out the Mining and Survival modes in the main menu.'],
+      110: ['Mission Complete!', `${Tenth.WON}${two}${facts}`] }[L] || ['Mission Complete!', `You reached your mining goal in ${t}${two}${facts}`];
     const round = { 3: ',', 4: " (well this isn't the Easy mode) but", 5: ' (well you are playing it on "Hard") but', 6: ' (well you are playing it on "Madness") but' }[L]; let words;
     if (round) words = `The pirates won this round${round} you can always try again.${two}${facts}<br><b>Percent Completed: ${part}%`; else if (L > 7 && L < 11) words = `You managed to last for ${t}.${two}${facts}${two}Think you can last longer next time?`; else if (L === 12) words = 'Eh? Did you sell up and run away?';
     else if (L === 11) words = `Better luck next time, maybe try sending the waves in a different order${two}<b>Waves Sent:</b> ${sent}<br>${facts}${two}Think you can do better?`; else if (L === 13) words = `<b>Total ships killed:</b> ${n(h.kills)}<br><b>Play Time:</b> ${t}<br><b>Waves Sent:</b> ${sent}`;

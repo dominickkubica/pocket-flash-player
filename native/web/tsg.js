@@ -120,7 +120,7 @@ const FirstScreen = (() => {
     goal(ui, h) {
       const L = ui.level, t = clock(h.time), set = (time, goal, part) => { ui.text('time', time); ui.text('goal', goal); ui.fill('goalFill', part); }, part = h.goal > 0 ? h.mined / h.goal : 0;
       if (L === 1 || L === 2) set('', '', 0);
-      else if (L === 103 || L === 109) { const end = L === 103 ? 600 : 1200; set('', 'Survive for ' + clock(Math.max(0, end - h.time)), h.time / end); }
+      else if (L === 103 || L === 109 || L === 110) { const end = L === 103 ? 600 : L === 109 ? 1200 : Tenth.SECONDS; set('', 'Survive for ' + clock(Math.max(0, end - h.time)), h.time / end); }
       else if (L === 106) set('', h.time < 180 ? 'Mother ships detected ' + clock(180 - h.time) : 'Defend!', 0);
       else if (L > 7 && L < 11) set('', 'Survived for ' + t, 0);
       else if (L === 11) { const n = ui.mission.sim.read(15); set(t, `${n}/6 waves`, n / 6); }

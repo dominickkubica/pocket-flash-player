@@ -6,6 +6,7 @@ class Stage {
   constructor(game) {
     this.game = game; this.b = game.bytes; this.fonts = new Map(); this.texts = new Map(); this.kinds = new Map(); this.images = new Map(); this.paths = new WeakMap(); this.boxes = new Map(); this.sheets = new Map(); this.shapes = new Map(); this.spare = new Map(); this.kept = 0;
     for (const t of Swf.tags(this.b)) { if ([11, 33, 37].includes(t.c)) this.kinds.set(Swf.u16(this.b, t.p), t); else if (t.c === 48 || t.c === 75) this.fonts.set(Swf.u16(this.b, t.p), t); }
+    for (const [id, own] of game.extra || []) this.kinds.set(id, { c: 11, own }); // texts of our own, see tenth.js
   }
   /** Loads the pictures used by clip `id` and all inside it. */
   async ready(...ids) {
@@ -42,7 +43,7 @@ class Stage {
   }
   /** A text as runs of letters {font, size, colour, x, y, glyphs: [[number, x]]}, in twips, with its own matrix. */
   fixed(id) {
-    const t = this.kinds.get(id); if (t.made) return t.made; const r = new Swf.Bits(this.b, t.p + 2), box = r.rect(), m = r.matrix(), g = r.byte(), a = r.byte(), runs = []; let font = null, colour = [0, 0, 0, 1], size = 240, x = 0, y = 0;
+    const t = this.kinds.get(id); if (t.made) return t.made; if (t.own) return t.made = Tenth.text(this, t.own); const r = new Swf.Bits(this.b, t.p + 2), box = r.rect(), m = r.matrix(), g = r.byte(), a = r.byte(), runs = []; let font = null, colour = [0, 0, 0, 1], size = 240, x = 0, y = 0;
     for (let f; (f = r.byte());) {
       if (f & 8) font = this.font(r.word()); if (f & 4) colour = r.colour(t.c === 33); if (f & 1) x = r.word() << 16 >> 16; if (f & 2) y = r.word() << 16 >> 16; if (f & 8) size = r.word();
       const run = { font, size, colour, y, glyphs: [] }; for (let n = r.byte(); n--;) { run.glyphs.push([r.u(g), x]); x += r.s(a); } r.p = r.p; runs.push(run);

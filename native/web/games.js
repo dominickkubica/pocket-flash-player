@@ -8,8 +8,8 @@ const GAMES = [
     won(p, id, difficulty, h) { const level = 100 + id, s = 's' + level, score = level >= 8 && level <= 10 ? Math.trunc(h.time) : 100000 - Math.trunc(h.time); return { ...p, mC: Math.max(p.mC | 0, id > 0 ? id : 0), [s]: Math.max(p[s] | 0, score) }; },
     /** Its survivor levels end with a defeat, which still counts. */
     lost(p, id, difficulty, h) { const level = 100 + id; return level >= 8 && level <= 10 ? this.won(p, id, difficulty, h) : p; },
-    next: (p, id) => id > 0 && id < 9 || id === -99 ? id + 1 : null, // the second training after the first
-    told: p => p.mC ? `Mission ${Math.min(9, p.mC + 1)} of 9 open` : '',
+    next: (p, id) => id > 0 && id < 10 || id === -99 ? id + 1 : null, // the second training after the first
+    told: p => p.mC ? `Mission ${Math.min(10, p.mC + 1)} of 10 open` : '',
   },
   {
     id: 'missions', name: 'The Space Game: Missions', word: 'missions', earlier: 'zones/pub/16/tsgmissions.v16.swf', Menu, rows: 525, fresh: { m1: 1 },
