@@ -71,7 +71,7 @@ const Game = (() => {
   /** The game's interface laid out for this screen; kept for the last screen it was made for. */
   let sign = '';
   async function laid(wide) {
-    const LAID = 1, name = game.word + '-laid', key = [LAID, sign, JSON.stringify(wide)].join(); const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); if (kept?.key === key) { PhoneLayout.places = { ...kept.places, note: f => kept.places.note[f] }; return kept.bytes; }
+    const LAID = 2, name = game.word + '-laid', key = [LAID, sign, JSON.stringify(wide)].join(); const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); if (kept?.key === key) { PhoneLayout.places = { ...kept.places, note: f => kept.places.note[f] }; return kept.bytes; }
     const made = PhoneLayout.game(bytes, wide); Store.keep(name, { key, bytes: made, places: { ...PhoneLayout.places, note: Array.from({ length: 200 }, (_, f) => { try { return PhoneLayout.places.note(f); } catch { return null; } }) } }).catch(() => { }); return made;
   }
   async function load(g) {

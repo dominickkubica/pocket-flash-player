@@ -3,8 +3,8 @@
 const Screen = {
   /** Pixels to draw along the long side, if that is more than the phone has. */
   sharp: 0,
-  /** iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins below them. */
-  STRIP: 22,
+  /** iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins a little lower, and its buttons reach below what is seen of them. */
+  STRIP: 14,
   /** In CSS pixels: w, h of the lying screen, l r b what the phone keeps free, turned. `wide`: the stage as version 15 lays it out, 500 rows tall. x, y: pixels per unit of the stage; `fine`: drawn pixels per pixel of the phone, the least width of a line. `rows` is the full height of the original's stage. */
   measure(rows = 725) {
     let p = Screen.probe; if (!p) { p = Screen.probe = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(p); }

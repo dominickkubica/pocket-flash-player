@@ -13,8 +13,8 @@ function measure(){
  const s=screenBox(),u=500/s.H,m=Math.max(s.l,s.r,8)*u,W=Math.round(Math.min(1300,Math.max(780,s.W*u))),side=Math.min(m,Math.max(8,(W-850)/2+20));
  /* The structures may use the full width unless the camera cut-out is on that side. */
  const turn=screen.orientation?.angle??window.orientation,cutRight=!s.t&&s.r>20&&(turn===270||turn===-90);
- /* iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins below them. */
- return{W,P:!s.t&&navigator.maxTouchPoints?Math.round(220*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
+ /* iPhones keep the first points under the upper edge for themselves: a tap there never reaches the page. The top bar begins a little lower. */
+ return{W,P:!s.t&&navigator.maxTouchPoints?Math.round(140*u)/10:0,L:side,R:side,E:cutRight?s.r*u:0};
 }
 /* A touch point in the game's 500-row space, against the structure buttons. */
 const toStage=(x,y)=>[(x-view.offsetLeft)/view.offsetWidth*wide.W,(y-view.offsetTop)/view.offsetHeight*500,wide];

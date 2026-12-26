@@ -32,7 +32,7 @@ class Hud {
   build() {
     this.pieces = null; const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
     const scene = area => new Scene(root, stage, area), box = (where, data, label) => this.top.button(where, data, label);
-    const over = V.P || 0; if (over) { const e = document.createElement('div'); e.style.cssText = `position:absolute;left:0;top:0;width:100%;height:${Math.ceil(over * Screen.now.cy)}px;background:#000`; root.append(e); }
+    const over = V.P || 0;
     this.top = scene([0, over, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357 - P.up, Math.max(V.L + 632, 702, V.L + 727), 143 + P.up]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
     const mini = this.stage.bounds(at.mcMinimap.id, s.mini, at.mcMinimap.m); this.mini = scene([at.mcMinimap.m[4] - 87, at.mcMinimap.m[5] - 62, 175, 125]).add('map', at.mcMinimap.id, at.mcMinimap.m, s.mini); root.insertBefore(this.squares = document.createElement('canvas'), this.mini.canvas); this.stale = true; this.right = scene([g.x - 6, g.top - 4, V.W - g.x + 6, 504 - g.top]).add('ui', at.mcUI.id, at.mcUI.m, s.right); this.crisp();
     // What no finger goes through to the map: the top bar and the panels.
@@ -186,6 +186,7 @@ class Hud {
 
   // ---- carrying a station ----
   startCarry(b) {
+    if (!this.offered(b)) return false; // a lesson took the card away while a finger was on it
     this.closeNote(); if (this.carrying) this.rules.pick(7); this.select(0); const [name, kind, price] = Hud.CARDS[+b.dataset.build]; this.rules.pick(kind); this.over = null;
     if (this.rules.minerals() < price) this.poor(name); this.hold(b); return true; // as in the original it can be aimed already and is put down once it can be paid
   }
@@ -204,7 +205,7 @@ class Hud {
       const [name, , price] = Hud.CARDS[+b.dataset.build]; if (fits && this.rules.minerals() < price) this.poor(name);
       if (!this.closer(there)) return; // with no room there it stays, marked red, until the next touch
     }
-    this.stock(this.rules.minerals()); if (this.multi) { const { multi } = this; if (this.startCarry(b)) this.setMulti(multi); } else this.hold(null);
+    this.stock(this.rules.minerals()); if (this.multi && this.offered(b)) { const { multi } = this; if (this.startCarry(b)) this.setMulti(multi); } else this.hold(null);
   }
   /** A finger is less exact than a mouse: a miner that just misses goes to the nearest place the rules allow, at most `NEAR` map units away. */
   closer([x, y, lift]) {

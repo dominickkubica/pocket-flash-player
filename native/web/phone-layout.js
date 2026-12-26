@@ -18,12 +18,12 @@ const PhoneLayout=(()=>{
  const isPlace=c=>c===26||c===70;
  const move=rule=>(c,b,q,n,f)=>{const o=place(b,q,c);if(!o.m)return;const m=rule(o,f);if(!m)return;return tag(c,cat([b.subarray(q,o.m0),Uint8Array.from(matrix({...o.m,...m})),b.subarray(o.m1,n)]))};
  const setLen=b=>{new DataView(b.buffer).setUint32(4,b.length,true);return b};
- /* A rounded card with a hairline edge. */
- function card(id,[x0,y0,x1,y1],rad,fill,line){
+ /* A rounded card with a hairline edge; `low` is the radius of its lower right corner. */
+ function card(id,[x0,y0,x1,y1],rad,fill,line,low=rad){
   const o=bits(),T=v=>Math.round(v*20),e=bits();o.w(20,5);for(const v of[x0-1,x1+1,y0-1,y1+1])o.w(T(v),20);
   const go=(x,y)=>{e.w(3,2);e.w(15,4);e.w(1,1);e.w(T(x),17);e.w(T(y),17)},turn=(a,b,c,d)=>{e.w(2,2);e.w(15,4);for(const v of[a,b,c,d])e.w(T(v),17)},w=x1-x0-2*rad,h=y1-y0-2*rad;
   e.w(1,4);e.w(1,4);e.w(0,1);e.w(0b01101,5);e.w(20,5);e.w(T(x0+rad),20);e.w(T(y0),20);e.w(1,1);e.w(1,1);
-  go(w,0);turn(rad,0,0,rad);go(0,h);turn(0,rad,-rad,0);go(-w,0);turn(-rad,0,0,-rad);go(0,-h);turn(0,-rad,rad,0);
+  go(w,0);turn(rad,0,0,rad);go(0,h+rad-low);turn(0,low,-low,0);go(low-rad-w,0);turn(-rad,0,0,-rad);go(0,-h);turn(0,-rad,rad,0);
   e.w(0,6);return tag(32,Uint8Array.from([id&255,id>>8,...o.out(),1,0,...fill,1,20,0,...line,...e.out()]));
  }
  /* The same placement without its bevel, shadow or glow. */
@@ -167,8 +167,8 @@ const PhoneLayout=(()=>{
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
    if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
    if(o.name==='mcInfo')return{x:g.x-404,y:0};
-   /* Minerals, income and energy fill the free place beside the last structure. */
-   if(/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name))return{x:SX+(o.name==='mcEnergy'?8:6),y:SY+{mcMineralsTxt:3,mcMPMTxt:25,mcEnergyTxt:58,mcEnergy:97}[o.name],...(o.name==='mcEnergy'?{sx:o.m.sx*.58}:{})};
+   /* Minerals, income and energy fill the free place beside the last structure, the bar above its words: the phone's round corner would cut it off below them. */
+   if(/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name))return{x:SX+(o.name==='mcEnergy'?8:6),y:SY+{mcMineralsTxt:3,mcMPMTxt:25,mcEnergyTxt:67,mcEnergy:52}[o.name],...(o.name==='mcEnergy'?{sx:o.m.sx*.54}:{})};
    return{x:o.m.x-180+IN+12,y:o.m.y-27-UP}});
   const topBar=move(o=>o.m.x===0&&!o.name?{x:-L/T,sx:W/T/700}:null);
   /* Pop-ups stop taking taps if their parts are moved one by one, so slide the whole window: this._x = off. */
@@ -203,7 +203,7 @@ const PhoneLayout=(()=>{
     if(!isPlace(c2))return;if(place(b2,q2,c2).depth!==1)return move(o=>({x:o.m.x+w.dx,y:o.m.y+w.dy}))(c2,b2,q2,n2);const t=put(1,f===1?w.up:w.on,{sx:1,sy:1,x:w.dx,y:w.dy});if(f>1)t[6]=7;return t})])}
    if(id===tick)return cat([card(ROW,[-10,-12,262,57],5,[0,0,0,0],[0,0,0,0]),sprite(q,n,(c2,b2,q2,n2,f)=>c2===1&&f===2?cat([put(900,ROW),show]):undefined)]);
    if(id===infoId)return sprite(q,n,(c2,b2,q2,n2,f)=>{if(isPlace(c2))return note(c2,b2,q2,n2);if(c2===1&&f>2){const[x,y]=noteAt(f-1);return cat([script(set('_x',x),set('_y',y),set('_xscale',f-1 in NOTE?100*NS:100),set('_yscale',f-1 in NOTE?100*NS:100)),show])}});
-   if(id===ids.mcUI)return cat([card(BAR,[ML-2,362-UP,IN+2,494-UP],10,PANEL,EDGE),card(STOCK,[SX,SY,SX+52*g.S,SY+70*g.S],10,PANEL,EDGE),card(INFO,[IN+10,362-UP,IN+300,494-UP],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
+   if(id===ids.mcUI)return cat([card(BAR,[ML-2,362-UP,IN+2,494-UP],10,PANEL,EDGE),card(STOCK,[SX,SY,SX+52*g.S,SY+70*g.S],10,PANEL,EDGE,L>20?56:10),card(INFO,[IN+10,362-UP,IN+300,494-UP],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
     if(c2===1&&f===2)return cat([tell(f),Uint8Array.of(64,0)]);
     if(c2===1&&f===3)return cat([tell(f),put(4,INFO),Uint8Array.of(64,0)]);
     if(c2===1&&f===14)return cat([tell(f),...kept.map(k=>k[0]),show,...kept.map(k=>tag(28,Uint8Array.of(k[1]&255,k[1]>>8)))]);
