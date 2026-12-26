@@ -11,14 +11,14 @@ class Hud {
   }
   /** Forgets all about the last mission. `m`: the new one, from Level.start. */
   restart(m) {
-    if (m) this.level = 100 + m.id; this.rules.hair(Screen.now?.fine || 1); const L = this.level; this.shift = false; this.stopCarry(); this.touch.reset(); this.can = m?.can;
+    const note = m?.replay && this.told ? [this.told, this.folded] : null; if (m) this.level = 100 + m.id; this.rules.hair(Screen.now?.fine || 1); const L = this.level; this.shift = false; this.stopCarry(); this.touch.reset(); this.can = m?.can;
     Object.assign(this, { steps: 0, clock: 0, chosen: 0, about: null, carrying: null, multi: false, wave: -1, window: '', sold: { t: -1e9 }, warnings: [], flash: new Map(), often: 1, seen: null, alert: 0, asked: '', told: 0, fell: 0, hud: this.rules.hud(), was: 'space' });
     // What each part of the original's screen shows, by the names it has there.
     const goal = L < 3 ? 4 : L === 11 ? 3 : (L > 7 && L < 11) || L === 13 || L === 103 || L === 106 || L === 109 ? 2 : 1;
     this.s = { top: { kids: { mcGoal: { frame: goal, kids: { mcCounterTxt: { text: '00:00' }, mcMinerals: { kids: { bar: { sx: 0 }, alert: { frame: 1 } } }, mcButton: { frame: 1 } } }, mcSpeeds: { kids: {} } } }, left: { frame: 1, kids: {} }, right: { frame: 1, kids: {} }, mini: { kids: { mcMap: { hide: true }, mcFrame: {} } } };
     // Nothing of the last level's lesson or fleet stays, and the map can be moved again.
     this.camera.fixed = this.camera.sized = false; this.lesson = this.fleet = this.sent = null; this.root.classList.remove('told-left', 'told-wide', 'lesson'); if (this.el) { this.el.extra.className = 'extra'; this.el.extra.hidden = true; this.el.extra.replaceChildren(); }
-    if (this.top) { this.camera.goal = null; this.camera.set(0, 0, 100); this.applySettings(); this.build(); this.first.sleep?.(this); if (L < 3 || L === 11 || L === 13) this.first.begin(this, m); else if (L > 100 && m?.fresh) this.remind(L - 100); this.refresh(); }
+    if (this.top) { this.camera.goal = null; this.camera.set(0, 0, 100); this.applySettings(); this.build(); this.first.sleep?.(this); if (L < 3 || L === 11 || L === 13) this.first.begin(this, m); else if (L > 100 && m?.fresh) this.remind(L - 100); else if (note) this.remind(...note); /* the original takes it away only in the menu */ this.refresh(); }
   }
   stored() { try { return JSON.parse(localStorage.getItem(this.options.key) || '{}'); } catch { return {}; } }
 
@@ -70,8 +70,8 @@ class Hud {
   /** Before each picture; `ms` since the last one. */
   frame(ms) {
     this.clock += ms;
-    if (this.keys?.size) this.steer(ms); const moved = this.camera.frame(ms); if (moved) { const c = this.mission.camera, k = (110 - c.zoom) / 600; this.mini.set('map.mcFrame', { x: -c.x / 24, y: -c.y / 24, sx: k, sy: k }); }
-    if (this.over && (moved || this.steps - this.placed >= 10)) this.carry(...this.over); const d = this.dark; if (d && d.level < d.most) { d.wait += ms; const n = Math.min(d.most, Math.floor(d.wait / 25)); if (n !== d.level) d.canvas.style.opacity = (d.level = n) / 256; }
+    if (this.keys?.size) this.steer(ms); const moved = this.camera.frame(ms); if (moved) { const c = this.mission.camera, k = c.zoom > 100 ? 1 / 60 * 100 / c.zoom : (110 - c.zoom) / 600; /* the original ends at 100 */ this.mini.set('map.mcFrame', { x: -c.x / 24, y: -c.y / 24, sx: k, sy: k }); }
+    if (this.over && (moved || this.steps - this.placed >= 10)) this.carry(...this.over); const d = this.dark; if (d && d.level < d.most) { d.wait += ms; const n = Math.min(d.most, Math.floor(d.wait / 25)); if (n !== d.level) { if (this.window === 'end' && !this.camera.fixed) { const c = this.mission.camera, g = this.camera.goal || [c.x, c.y, c.zoom]; this.camera.glide(g[0], g[1], g[2] - .1 * (n - d.level)); } /* the original draws back slowly behind the closing window */ d.canvas.style.opacity = (d.level = n) / 256; } }
     for (const s of [d, this.top, this.left, this.mini, this.right, this.warning, this.info, this.reminder, this.shade]) s?.flush(); if (this.stale) { this.stale = false; this.dots(); }
   }
   /** The original lays its bevel over the word Info together with the strip under it, which cuts dark pieces out of the letters. Here only the strip gets it, so the word is clean. `Hud.cut`: as the original, to compare with it. */
@@ -92,7 +92,7 @@ class Hud {
     const L = this.level, t = clock(h.time), set = (k, text) => this.top.set('top.mcGoal.' + k, { text }); set('mcTitleTxt', this.options.title || '');
     if (L < 3) return; if (L === 103 || L === 109) set('mcCounterTxt', 'Survive for ' + clock(Math.max(0, (L === 103 ? 600 : 1200) - h.time))); else if (L === 106) set('mcCounterTxt', h.time < 180 ? 'Mother ships detected ' + clock(180 - h.time) : 'Defend!'); else if (L > 7 && L < 11) set('mcCounterTxt', 'Survived for ' + t);
     else if (L === 13) set('mcCounterTxt', t); else if (L === 11) { set('mcCounterATxt', this.mission.sim.read(15) + '/6 waves'); set('mcCounterTxt', t); }
-    else { const p = 100 / h.goal * h.mined, i = Math.trunc(p); set('mcCounterTxt', 'Time taken: ' + t); set('mcCounterBTxt', L === 12 ? i + '% complete' : `${Hud.n(h.mined)} mined [${i}%]`); this.long(this.top, 'top.mcGoal.mcMinerals.bar', p); if (i === 50 || i === 90) this.alert = 1; }
+    else { const p = Math.min(100, 100 / h.goal * h.mined), i = Math.trunc(p); set('mcCounterTxt', 'Time taken: ' + t); set('mcCounterBTxt', L === 12 ? i + '% complete' : `${Hud.n(Math.min(h.mined, h.goal))} mined [${i}%]`); this.long(this.top, 'top.mcGoal.mcMinerals.bar', p); if (i === 50 || i === 90) this.alert = 1; }
   }
 
   // ---- ships on their way ----
@@ -185,15 +185,23 @@ class Hud {
   // ---- carrying a station ----
   startCarry(b) {
     this.closeNote(); if (this.carrying) this.rules.pick(7); this.select(0); const [name, kind, price] = Hud.CARDS[+b.dataset.build]; this.rules.pick(kind); this.over = null;
-    if (this.rules.minerals() < price) { this.rules.pick(7); this.hold(null); const path = `ui.${name}.bRelay.mcFlash`; this.flash.set(path, 1); this.right.set(path, { alpha: 1 }); return false; } this.hold(b); return true;
+    if (this.rules.minerals() < price) this.poor(name); this.hold(b); return true; // as in the original it can be aimed already and is put down once it can be paid
   }
+  /** Not enough minerals: its card flashes. */
+  poor(name) { const path = `ui.${name}.bRelay.mcFlash`; this.flash.set(path, 1); this.right.set(path, { alpha: 1 }); }
   hold(b) { this.carrying = b; if (!b) { this.over = null; if (!this.shift) this.setMulti(false); } const t = document.getElementById('tools'); if (t.hidden === !!b) t.hidden = !b; this.root.classList.toggle('holding', !!b); }
   setMulti(on) { this.multi = on; document.getElementById('tMulti').ariaPressed = String(on); }
   /** `lift` from 0 to 1: how far the station floats above the finger, to be seen. */
   carry(x, y, lift) { if (!this.carrying) return; this.over = [x, y, lift]; this.placed = this.steps; const [mx, my] = this.camera.toMap(x, y - Touch.LIFT * lift); this.rules.movePick(mx, my); }
   /** The finger let go over the map. */
-  drop() {
-    if (!this.carrying) return; const b = this.carrying; if (this.over) this.carry(...this.over); const there = this.over; this.over = null; if (!there || !(this.rules.hud().fits && this.rules.putPick()) && !this.closer(there)) return; // with no room there it stays, marked red, until the next touch
+  drop(tap = false) {
+    if (!this.carrying) return; const b = this.carrying; if (this.over) this.carry(...this.over); const there = this.over; this.over = null; if (!there) return; const fits = this.rules.hud().fits;
+    if (!(fits && this.rules.putPick())) {
+      // As in the original, a tap on a station that is in the way puts back the one in hand and selects that station.
+      if (tap && !fits) { const { rules } = this, n = rules.at(...this.camera.toMap(there[0], there[1]), 4), kind = n && (rules.select(n), rules.selected()?.kind); rules.select(0); if (kind && kind !== 'asteroid' && kind !== 'ship') { this.stopCarry(); this.select(n); return; } }
+      const [name, , price] = Hud.CARDS[+b.dataset.build]; if (fits && this.rules.minerals() < price) this.poor(name);
+      if (!this.closer(there)) return; // with no room there it stays, marked red, until the next touch
+    }
     this.stock(this.rules.minerals()); if (this.multi) { const { multi } = this; if (this.startCarry(b)) this.setMulti(multi); } else this.hold(null);
   }
   /** A finger is less exact than a mouse: a miner that just misses goes to the nearest place the rules allow, at most `NEAR` map units away. */
@@ -272,7 +280,7 @@ class Hud {
   key(e) {
     if (this.root.hidden || e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'escape') { if (this.window === 'setup') this.closeWindow(); else if (this.carrying) this.stopCarry(); else this.select(0); return; }
     if (this.window) return; if (k === 'shift' && this.carrying && !this.multi) { this.shift = true; this.setMulti(true); return; } if (/^[1-7]$/.test(k)) return void (this.offered(this.shop[k - 1]) && this.startCarry(this.shop[k - 1]));
-    const id = { u: 'upgrade', ' ': 'upgrade', t: 'plasma', p: 'pulse', r: 'sell' }[k]; if (id) { e.preventDefault(); const b = this.acts.find(b => !b.hidden && b.dataset.act === id); if (b) this.act(b); return; }
+    const id = { u: 'upgrade', ' ': 'upgrade', t: 'plasma', p: 'pulse', r: 'sell' }[k]; if (id) { e.preventDefault(); const find = id => this.acts.find(b => !b.hidden && b.dataset.act === id), b = find(id) || id === 'upgrade' && find('pulse'); if (b) this.act(b); return; }
     if ((k === 'q' || k === 'e') && !this.camera.sized) { const { x, y, zoom } = this.mission.camera; this.camera.glide(x, y, (this.camera.goal?.[2] ?? zoom) + (k === 'q' ? 30 : -30)); return; } const way = { arrowleft: [1, 0], a: [1, 0], arrowright: [-1, 0], d: [-1, 0], arrowup: [0, 1], w: [0, 1], arrowdown: [0, -1], s: [0, -1] }[k];
     if (way) { this.keys ??= new Map(); if (!this.keys.has(k)) { this.keys.set(k, way); const off = u => { if (u.type === 'blur' || u.key.toLowerCase() === k) { this.keys.delete(k); removeEventListener('keyup', off); removeEventListener('blur', off); } }; addEventListener('keyup', off); addEventListener('blur', off); } }
   }

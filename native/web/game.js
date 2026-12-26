@@ -140,7 +140,7 @@ const Game = (() => {
     try {
       sound.begin(); const m = level.start(id, difficulty, again); now = { ...m, id, difficulty };
       mission.setStars(m.stars); await making; await mission.setBackground(m.background); await mission.openFilms('web/');
-      ui.options.title = m.name; ui.restart({ ...m, fresh: !replay && progress(game).mC + 1 === id }); ui.text('title', m.name); ui.camera.set(0, 0, 20); ui.camera.glide(...(m.look || [0, 0, 100])); ui.refresh();
+      ui.options.title = m.name; ui.restart({ ...m, replay, fresh: !replay && progress(game).mC + 1 === id }); ui.text('title', m.name); ui.camera.set(0, 0, 20); ui.camera.glide(...(m.look || [0, 0, 100])); ui.refresh();
       state = 'play'; time = 0; last = 0; stayAwake();
     } catch (e) { list(); failed('The mission did not start.', e); }
   }
@@ -151,7 +151,7 @@ const Game = (() => {
     now.next = won ? game.next(p, now.id) : null; return now.next !== null;
   }
   let time = 0, last = 0, quiet = 0;
-  function step() { sim.begin_frame(); if (game.drawn) ui.step(); sim.run_frame(); if (!game.drawn) ui.step(); }
+  function step() { sim.begin_frame(); if (game.drawn) ui.step(); sim.run_frame(); if (!game.drawn) ui.step(); else if (ui.window !== 'end' && sim.over()) ui.refresh(); }
   let beating = false; const beat = () => { if (!beating) { beating = true; requestAnimationFrame(tick); } };
   function tick(t) {
     requestAnimationFrame(tick); const gap = Math.min(last ? t - last : 0, 200); last = t; time += gap;

@@ -125,7 +125,9 @@ class Touch {
     switch (mode) {
       case 'map': return this.ui.tap(f.x, f.y);
       case 'button': if (!held) return; return held.dataset.build !== undefined && f.y0 > this.strip(held) ? this.ui.note(held) : this.ui.act(held);
-      case 'place': return at === undefined ? this.ui.drop() : this.ui.stopCarry();
+      case 'place': { // what counts is where the station is, not the finger below it; over the interface it stays in hand, as in the original
+        const free = at === undefined || this.under({ x: f.x, y: f.y - Touch.LIFT * this.lift(f) }) === undefined; if (free) this.ui.drop(!f.moved); return;
+      }
       case 'carry': if (at === undefined) return this.ui.drop(); if (at !== f.button) this.ui.stopCarry(); else this.ui.away();
     }
   }

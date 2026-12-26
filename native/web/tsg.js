@@ -93,7 +93,7 @@ const FirstScreen = (() => {
     dial(ui) { const e = ui.el.extra.querySelector('.dial'), F = ui.fleet; if (!e) return; e.style.setProperty('--from', F.way - F.spread / 2 + 'deg'); e.style.setProperty('--wide', F.spread + 'deg'); e.style.setProperty('--way', F.way + 'deg'); ui.el.extra.querySelector('[data-way]').textContent = F.way + '°'; },
     cool(ui) { const e = ui.el.extra.querySelector('[data-first=send]'); if (!e) return; e.disabled = ui.fleet.cool > 0; e.firstChild.style.transform = `scaleX(${ui.fleet.cool / COOL})`; },
     /** A finger on the dial. The original turns in steps of five degrees, from the top clockwise. */
-    slide(ui, b, x, y) { const r = Screen.box(b), a = Math.round(Math.atan2(x - r.x - r.width / 2, r.y + r.height / 2 - y) * 36 / Math.PI) * 5; ui.fleet.way = (a + 360) % 360; this.dial(ui); },
+    slide(ui, b, x, y) { const r = Screen.box(b), a = Math.trunc(Math.atan2(x - r.x - r.width / 2, r.y + r.height / 2 - y) * 36 / Math.PI) * 5; ui.fleet.way = (a + 360) % 360; this.dial(ui); },
 
     act(ui, b) {
       const { first, v } = b.dataset, F = ui.fleet, sim = ui.mission.sim; ui.options.sound?.button('buttonClick');
