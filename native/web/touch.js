@@ -92,7 +92,7 @@ class Touch {
     switch (this.mode) {
       case 'map': if (far <= Touch.DRAG) return; this.mode = 'drag'; this.camera.drag(f.x - f.x0, f.y - f.y0); return;
       case 'drag': this.camera.drag(dx, dy); return;
-      case 'place': if (far > Touch.DRAG || f.moved) { f.moved = true; this.ui.carry(f.x, f.y, Math.min(1, far / 40)); } return;
+      case 'place': if (far <= Touch.DRAG && !f.moved) return; f.moved = true; if (far > Touch.SLIP && !f.lifted) { f.lifted = performance.now(); this.raise(f); } else this.ui.carry(f.x, f.y, this.lift(f)); return;
       case 'minimap': this.ui.minimap(f.x, f.y); return;
       case 'slide': this.ui.slide(f.button, f.x, f.y); return;
       case 'button': {
@@ -106,6 +106,9 @@ class Touch {
       case 'carry': this.ui.carry(f.x, f.y, 1);
     }
   }
+  /** How far a dragged station has risen above its finger. By time, not by distance: otherwise it hardly moves while a finger goes down. */
+  lift(f) { return f.lifted ? Math.min(1, (performance.now() - f.lifted) / Touch.RISE) : 0; }
+  raise(f) { if (this.main !== f || this.mode !== 'place') return; const lift = this.lift(f); this.ui.carry(f.x, f.y, lift); if (lift < 1) requestAnimationFrame(() => this.raise(f)); }
   /** Button, other part of the interface (null), or the map (undefined) at a finger. */
   under(f) { const e = document.elementFromPoint(...Screen.real(f.x, f.y)); return !e || e === this.root ? undefined : e.closest('[data-act],[data-build]'); }
   up(e) {
@@ -134,4 +137,4 @@ class Touch {
     if (f === this.main || this.pair?.includes(f)) { this.reset(); }
   }
 }
-Object.assign(Touch, { DRAG: 7, SLIP: 18, PALM: 12, REST: 400, LONG: 450, LIFT: 46 });
+Object.assign(Touch, { DRAG: 7, SLIP: 18, PALM: 12, REST: 400, LONG: 450, LIFT: 46, RISE: 150 });

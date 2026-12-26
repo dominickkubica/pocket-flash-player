@@ -193,8 +193,16 @@ class Hud {
   carry(x, y, lift) { if (!this.carrying) return; this.over = [x, y, lift]; this.placed = this.steps; const [mx, my] = this.camera.toMap(x, y - Touch.LIFT * lift); this.rules.movePick(mx, my); }
   /** The finger let go over the map. */
   drop() {
-    if (!this.carrying) return; const b = this.carrying; if (this.over) this.carry(...this.over); const there = this.over; this.over = null; if (!there || !this.rules.hud().fits || !this.rules.putPick()) return; // with no room there it stays, marked red, until the next touch
+    if (!this.carrying) return; const b = this.carrying; if (this.over) this.carry(...this.over); const there = this.over; this.over = null; if (!there || !(this.rules.hud().fits && this.rules.putPick()) && !this.closer(there)) return; // with no room there it stays, marked red, until the next touch
     this.stock(this.rules.minerals()); if (this.multi) { const { multi } = this; if (this.startCarry(b)) this.setMulti(multi); } else this.hold(null);
+  }
+  /** A finger is less exact than a mouse: a miner that just misses goes to the nearest place the rules allow, at most `NEAR` map units away. */
+  closer([x, y, lift]) {
+    const [, kind, price] = Hud.CARDS[+this.carrying.dataset.build]; if (kind !== 6 || this.rules.minerals() < price) return false;
+    const [mx, my] = this.camera.toMap(x, y - Touch.LIFT * lift), NEAR = 30, spots = [];
+    for (let a = -NEAR; a <= NEAR; a += 5) for (let b = -NEAR; b <= NEAR; b += 5) { const d = Math.hypot(a, b); if (d && d <= NEAR) spots.push([d, a, b]); }
+    for (const [, a, b] of spots.sort((p, q) => p[0] - q[0])) if (this.rules.movePick(mx + a, my + b) && this.rules.putPick()) return true;
+    this.rules.movePick(mx, my); return false;
   }
   away() { this.rules.movePick(-20000, 20); this.over = null; }
   stopCarry() { if (this.carrying) this.rules.pick(7); this.hold(null); }
