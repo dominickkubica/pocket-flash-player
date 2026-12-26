@@ -28,11 +28,11 @@ const PhoneLayout=(()=>{
  }
  /* The same placement without its bevel, shadow or glow. */
  const bare=(c,b,q,n)=>{if(c!==70||b[q+1]!==1)return;const o=place(b,q,c);return o.end?tag(26,cat([Uint8Array.of(b[q]),b.subarray(q+2,o.end)])):undefined};
- /* An editable text with another size (h, in rows), width and alignment (2 is centred). */
- function edit(b,q,n,{h,w=0,al}){
+ /* An editable text with another size (h, in rows), width, alignment (2 is centred) and room for more lines. */
+ function edit(b,q,n,{h,w=0,al,lines=1}){
   const r=rd(b,q+2),k=r.r(5),v=[r.r(k,1),r.r(k,1),r.r(k,1),r.r(k,1)];let p=r.end();const s=p,f=b[p],g=b[p+1],t=b.slice(s,n);p+=2;if(!(f&1))return;p+=2;if(g&128){while(b[p])p++;p++}
   const old=u16(b,p),z=h?h*20/old:1;if(h){t[p-s]=h*20&255;t[p-s+1]=h*20>>8}p+=2;if(f&4)p+=4;if(f&2)p+=2;if(g&32&&al!==undefined)t[p-s]=al;
-  const o=bits();o.w(18,5);for(const x of[v[0],v[1]+w*20,v[2],Math.round(v[2]+(v[3]-v[2])*z)])o.w(x,18);return tag(37,cat([b.subarray(q,q+2),Uint8Array.from(o.out()),t]))}
+  const o=bits();o.w(18,5);for(const x of[v[0],v[1]+w*20,v[2],Math.round(v[2]+(v[3]-v[2])*z*lines)])o.w(x,18);return tag(37,cat([b.subarray(q,q+2),Uint8Array.from(o.out()),t]))}
  const PANEL=[12,18,32,225],EDGE=[96,116,156,110];
  /* Small scripts, assembled by hand. */
  const str=t=>[0x96,t.length+2,0,0,...[...t].map(c=>c.charCodeAt(0)),0],get=n=>[...str(n),0x1c],BUILDING=[...get('_root'),...str('_building'),0x4e,0x12];
@@ -76,11 +76,14 @@ const PhoneLayout=(()=>{
  /* What a tap at x,y hits: null, or whether it is the Info strip, plus the point to press. Info is easier to hit than it looks. */
  const hit=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),s=slot(x,y,g);return s&&{info:s.info,x:g.x+(s.c+.5)*g.cell,y:g.top+s.r*g.step+(s.info?61:25)*g.S}};
  /* Actions for the selected structure take the place of the structure buttons, large and well apart. They are 90 x 20 in the original. */
- const ACT={mcMiners:216,mcPulser:216,mcMissiles:216,mcPlasma:290,mcUpgrade:290,mcRecycle:400},AS=1.9;
+ const ACT={mcMiners:120,mcPulser:120,mcMissiles:120,mcPlasma:194,mcUpgrade:194,mcRecycle:304},AS=1.9;
+ const ACTS=[...new Set(Object.values(ACT))];
+ /* The map sits in the lower left corner, clear of the screen's rounding; beside a notch there is room for it below. */
+ const corner=L=>L>22?{x:20,up:10}:{x:L,up:0};
  const actX=(W,E)=>W-E-10-90*AS;
- const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of[216,290,400])if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
+ const action=(x,y,w)=>{const ax=actX(w.W,w.E);if(x<ax-10)return null;for(const t of ACTS)if(y>t-14&&y<t+20*AS+14)return{x:ax+45*AS,y:t+10*AS};return null};
  /* Places where a structure cannot be put: the buttons, the map, the minerals and the top bar. */
- const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),st=w.L+182;return x>g.x-4||y<25*g.T||(x<st+148&&y>360)};
+ const covered=(x,y,w)=>{const g=grid(w.W,w.L,w.R,w.E),m=corner(w.L);return x>g.x-4||y<25*g.T||(x<m.x+184&&y>360-m.up)};
  /* Skip the publisher's logo film: keep only its first frame's stop and its last frame's script, which tells the game it has finished. */
  function intro(b){
   const s=head(b),gone=new Uint8Array(0);
@@ -115,7 +118,7 @@ const PhoneLayout=(()=>{
    else if(c===2||c===22||c===32||c===83){const r=rd(b,q+2),k=r.r(5),v=[r.r(k,1),r.r(k,1),r.r(k,1),r.r(k,1)].map(x=>x/20);box[u16(b,q)]=v;if(Math.abs(v[0])<1&&Math.abs(v[1]-700)<1&&Math.abs(v[2])<1&&Math.abs(v[3]-500)<1)full.add(u16(b,q))}
    else if(c===39){const l=[];let fr=1;each(b,q+4,n,(c2,q2)=>{if(c2===1)fr++;if(isPlace(c2)){const o=place(b,q2,c2);l.push(o.id);(parts[u16(b,q)]??=[]).push({...o,fr})}});if(l.length===1&&full.has(l[0]))full.add(u16(b,q))}
   });
-  const g=grid(W,L,R,E),{T,top}=g,ST=L+182,IN=ST+146;
+  const g=grid(W,L,R,E),{T,top}=g,{x:ML,up:UP}=corner(L),IN=ML+180,SX=g.x+g.cell,SY=top+3*g.step;
   const order=['bRelay','bMiner','bEnergy','bStore','bRepair','bLaser','bRocket'];
   /* The structure buttons share one face, in an enabled and a disabled colour. */
   const kid=(id,fr,n=0)=>(parts[id]||[]).filter(o=>o.fr===fr&&o.id)[n]?.id,swap={},dark=new Set();
@@ -136,7 +139,7 @@ const PhoneLayout=(()=>{
    if(order.includes(o.name)){bareIn.add(o.id);bareIn.add((parts[o.id]||[]).find(p=>p.name==='bRelay')?.id)}
    if(o.name==='mcInfo')for(const p of parts[o.id]||[])if(p.fr>1&&box[p.id]&&box[p.id][1]-box[p.id][0]>150&&kind[p.id]!==11){const[x0,x1,y0,y1]=box[p.id];swap[p.id]=[[x0,y0,x1,y1],8,DARK,LINE]}
    if(ACT[o.name])for(const p of parts[o.id]||[])if(kind[p.id]===37)texts[p.id]={al:2};
-   if(/^mc(EnergyTxt|MineralsTxt)$/.test(o.name))texts[o.id]={h:13,w:16};if(o.name==='mcMPMTxt')texts[o.id]={h:12,w:16};
+   if(o.name==='mcMineralsTxt')texts[o.id]={h:18};if(o.name==='mcMPMTxt')texts[o.id]={h:14};if(o.name==='mcEnergyTxt')texts[o.id]={h:13,lines:2};
    if(/^mcTxt[ABC]$/.test(o.name))texts[o.id]={h:12,w:30};if(/^mcTxt[DE]$/.test(o.name))texts[o.id]={h:12};
   }
   const child=(id,name)=>(parts[id]||[]).find(o=>o.name===name)?.id,named=n=>+Object.keys(ex).find(i=>ex[i]===n),win={o:named('options'),g:named('gameOver'),r:named('missionReminder')},msg=child(win.g,'mcMessage');
@@ -160,11 +163,13 @@ const PhoneLayout=(()=>{
   delete swap[undefined];delete swap.NaN;
   /* Black lettering would vanish on the dark buttons. */
   const light=(q,n)=>{const r=rd(b,q+2),k=r.r(5);r.r(k);r.r(k);r.r(k);r.r(k);const m=rd(b,r.end());if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}if(m.r(1)){const j=m.r(5);m.r(j);m.r(j)}const j=m.r(5);m.r(j);m.r(j);const o=b.slice(q,n);for(let i=m.end()+2-q;i<o.length-6;i++)if((o[i]&0xf4)===0x84){const c=i+(o[i]&8?3:1);if(!o[c]&&!o[c+1]&&!o[c+2])o.set([230,235,242],c)}return tag(11,o)};
-  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+L,y:o.m.y-6}})[o.name]||(full.has(o.id)?{sx:wide}:null));
+  const root=move(o=>({mcBack:{sx:wide},mcClicks:{sx:wide},mcBackground:{x:W/2,sx:wide,sy:wide},mcBackground2:{x:W/2,sx:wide,sy:wide},mcBackground3:{x:W/2,sx:wide,sy:wide},mcMaps:{x:W/2},mcWaves:{x:o.m.x+off,y:top},mcUItop:{x:L,sx:T,sy:T},mcMinimap:{x:o.m.x+ML,y:o.m.y-6-UP}})[o.name]||(full.has(o.id)?{sx:wide}:null));
   const ui=move(o=>{const i=order.indexOf(o.name);if(i>=0)return{x:g.x+(i%2)*g.cell,y:top+(i>>1)*g.step,sx:o.m.sx*g.S,sy:o.m.sy*g.S};
    if(ACT[o.name])return{x:actX(W,E),y:ACT[o.name],sx:o.m.sx*AS,sy:o.m.sy*AS};
    if(o.name==='mcInfo')return{x:g.x-404,y:0};
-   return/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name)?{x:o.m.x-570+ST,y:o.m.y-(o.name==='mcMineralsTxt'?46:o.name==='mcMPMTxt'?42:o.name==='mcEnergyTxt'?32:28)}:{x:o.m.x-180+IN+12,y:o.m.y-27}});
+   /* Minerals, income and energy fill the free place beside the last structure. */
+   if(/^mc(Energy|EnergyTxt|MineralsTxt|MPMTxt)$/.test(o.name))return{x:SX+(o.name==='mcEnergy'?8:6),y:SY+{mcMineralsTxt:3,mcMPMTxt:25,mcEnergyTxt:58,mcEnergy:97}[o.name],...(o.name==='mcEnergy'?{sx:o.m.sx*.58}:{})};
+   return{x:o.m.x-180+IN+12,y:o.m.y-27-UP}});
   const topBar=move(o=>o.m.x===0&&!o.name?{x:-L/T,sx:W/T/700}:null);
   /* Pop-ups stop taking taps if their parts are moved one by one, so slide the whole window: this._x = off. */
   const int=v=>{const u=new Uint8Array(4);new DataView(u.buffer).setInt32(0,Math.round(v),true);return[0x96,5,0,7,...u]},set=(k,v)=>[...get('this'),...str(k),...int(v),0x4f];
@@ -177,10 +182,10 @@ const PhoneLayout=(()=>{
   /* Info notes open beside their button. */
   const NOTE={2:0,3:2,4:1,5:4,6:3,7:5,8:6};
   const NS=1.25,noteAt=f=>f in NOTE?[g.x-404*NS,Math.min(292,top+(NOTE[f]>>1)*g.step+12)]:[g.x-450,f>18?150:225];
-  api.places={g,VIEW:Object.fromEntries(Object.entries(VIEW).map(([k,[x,y,z]])=>[k,[Math.round(x),Math.round(y),Math.round(z*100)/100]])),note:f=>noteAt(f).map(Math.round),actX:actX(W,E)};
+  api.places={g,acts:ACTS,left:ML,up:UP,panel:IN+10,stock:[SX,SY,g.cell,g.step],VIEW:Object.fromEntries(Object.entries(VIEW).map(([k,[x,y,z]])=>[k,[Math.round(x),Math.round(y),Math.round(z*100)/100]])),note:f=>noteAt(f).map(Math.round),actX:actX(W,E)};
   /* Their arrows pointed at the old buttons. */
   const note=move(o=>!o.id||(box[o.id]&&box[o.id][1]-box[o.id][0]<30)?{x:-3000}:null),infoId=(parts[ids.mcUI]||[]).find(o=>o.name==='mcInfo')?.id;
-  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006,ROW=60010,MENU=60007,SETUP=60008,FAR=60009,menuId=+Object.keys(parts).find(k=>parts[k].some(o=>o.name==='mcPages'));
+  const BAR=60001,INFO=60002,WATCH=60004,DISC=60005,HALO=60006,ROW=60010,MENU=60007,SETUP=60008,FAR=60009,STOCK=60011,menuId=+Object.keys(parts).find(k=>parts[k].some(o=>o.name==='mcPages'));
   let placed=false,discs=false;
   return setLen(cat([b.subarray(0,s),walk(b,s,b.length,(c,q,n)=>{
    if(isPlace(c))return root(c,b,q,n);
@@ -193,17 +198,17 @@ const PhoneLayout=(()=>{
    if(clicks&&id===clicks.id){const m=clicks.m,sx=m.sx*wide,at={sx:100/sx,sy:100/m.sy,x:(PAD-m.x)/sx,y:(250-m.y)/m.sy};let first=true;
     return cat([card(FAR,[-50,-50,50,50],1,[0,0,0,0],[0,0,0,0]),sprite(q,n,c2=>{if(c2===1&&first){first=false;return cat([put(2,FAR,at),show])}})])}
    if(bareIn.has(id))return sprite(q,n,(c2,b2,q2,n2)=>bare(c2,b2,q2,n2));
-   if(ex[id]==='waveBar')return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?move(o=>({x:o.m.x+L-2,y:o.m.y-22}))(c2,b2,q2,n2):undefined);
+   if(ex[id]==='waveBar')return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?move(o=>({x:o.m.x+ML-2,y:o.m.y-22-UP}))(c2,b2,q2,n2):undefined);
    if(faces[id]){const w=faces[id];return cat([card(w.up,[0,-w.pad,w.w,w.h+w.pad],7,[33,43,66,255],[86,104,144,255]),card(w.on,[0,-w.pad,w.w,w.h+w.pad],7,[59,125,237,255],[107,159,245,255]),sprite(q,n,(c2,b2,q2,n2,f)=>{
     if(!isPlace(c2))return;if(place(b2,q2,c2).depth!==1)return move(o=>({x:o.m.x+w.dx,y:o.m.y+w.dy}))(c2,b2,q2,n2);const t=put(1,f===1?w.up:w.on,{sx:1,sy:1,x:w.dx,y:w.dy});if(f>1)t[6]=7;return t})])}
    if(id===tick)return cat([card(ROW,[-10,-12,262,57],5,[0,0,0,0],[0,0,0,0]),sprite(q,n,(c2,b2,q2,n2,f)=>c2===1&&f===2?cat([put(900,ROW),show]):undefined)]);
    if(id===infoId)return sprite(q,n,(c2,b2,q2,n2,f)=>{if(isPlace(c2))return note(c2,b2,q2,n2);if(c2===1&&f>2){const[x,y]=noteAt(f-1);return cat([script(set('_x',x),set('_y',y),set('_xscale',f-1 in NOTE?100*NS:100),set('_yscale',f-1 in NOTE?100*NS:100)),show])}});
-   if(id===ids.mcUI)return cat([card(BAR,[L-2,362,IN+2,494],10,PANEL,EDGE),card(INFO,[IN+10,362,IN+300,494],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
+   if(id===ids.mcUI)return cat([card(BAR,[ML-2,362-UP,IN+2,494-UP],10,PANEL,EDGE),card(STOCK,[SX,SY,SX+52*g.S,SY+70*g.S],10,PANEL,EDGE),card(INFO,[IN+10,362-UP,IN+300,494-UP],10,PANEL,EDGE),sprite(q,n,(c2,b2,q2,n2,f)=>{
     if(c2===1&&f===2)return cat([tell(f),Uint8Array.of(64,0)]);
     if(c2===1&&f===3)return cat([tell(f),put(4,INFO),Uint8Array.of(64,0)]);
     if(c2===1&&f===14)return cat([tell(f),...kept.map(k=>k[0]),show,...kept.map(k=>tag(28,Uint8Array.of(k[1]&255,k[1]>>8)))]);
     if(c2===1&&f>3)return cat([tell(f),Uint8Array.of(64,0)]);
-    if(!isPlace(c2))return;const o=place(b2,q2,c2);if(f===1&&!o.name&&o.depth===3)return put(3,BAR);if(f===13&&!o.name&&o.id)return new Uint8Array(0);const t=ui(c2,b2,q2,n2);if(f===1&&order.includes(o.name))kept.push([t,o.depth]);return t})]);
+    if(!isPlace(c2))return;const o=place(b2,q2,c2);if(f===1&&!o.name&&o.depth===3)return cat([put(2,STOCK),put(3,BAR)]);if(f===13&&!o.name&&o.id)return new Uint8Array(0);const t=ui(c2,b2,q2,n2);if(f===1&&order.includes(o.name))kept.push([t,o.depth]);return t})]);
    if(id===ids.mcUItop)return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?topBar(c2,b2,q2,n2):undefined);
    if(/^tutorial\d$/.test(ex[id]||''))return sprite(q,n,(c2,b2,q2,n2)=>isPlace(c2)?lesson(c2,b2,q2,n2):undefined);
    if(/^(options|gameOver|missionReminder)$/.test(ex[id]||'')){

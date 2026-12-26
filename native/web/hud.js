@@ -32,20 +32,20 @@ class Hud {
   build() {
     this.pieces = null; const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
     const scene = area => new Scene(root, stage, area), box = (where, data, label) => this.top.button(where, data, label);
-    this.top = scene([0, 0, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357, Math.max(V.L + 632, 702, V.L + 727), 143]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
+    this.top = scene([0, 0, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357 - P.up, Math.max(V.L + 632, 702, V.L + 727), 143 + P.up]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
     const mini = this.stage.bounds(at.mcMinimap.id, s.mini, at.mcMinimap.m); this.mini = scene([at.mcMinimap.m[4] - 87, at.mcMinimap.m[5] - 62, 175, 125]).add('map', at.mcMinimap.id, at.mcMinimap.m, s.mini); root.insertBefore(this.squares = document.createElement('canvas'), this.mini.canvas); this.stale = true; this.right = scene([g.x - 6, g.top - 4, V.W - g.x + 6, 504 - g.top]).add('ui', at.mcUI.id, at.mcUI.m, s.right); this.crisp();
     // What no finger goes through to the map: the top bar and the panels.
     const block = (x, y, w, h) => { const e = document.createElement('div'); e.style.cssText = `position:absolute;left:${x * Screen.now.cx}px;top:${y * Screen.now.cy}px;width:${w * Screen.now.cx}px;height:${h * Screen.now.cy}px`; root.append(e); return e; };
-    block(0, 0, V.W, 25 * g.T); block(V.L - 2, 362, 332, 138); this.panelBlock = block(V.L + 338, 362, 290, 132); this.panelBlock.hidden = s.left.frame < 3; const map = block(at.mcMinimap.m[4] - 85, at.mcMinimap.m[5] - 60, 170, 120); map.dataset.map = '';
+    block(0, 0, V.W, 25 * g.T); block(P.left - 2, 362 - P.up, 184, 132); block(...P.stock); this.panelBlock = block(P.panel, 362 - P.up, 290, 132); this.panelBlock.hidden = s.left.frame < 3; const map = block(at.mcMinimap.m[4] - 85, at.mcMinimap.m[5] - 60, 170, 120); map.dataset.map = '';
     const low = Math.max(25 * g.T, 44 / Screen.now.cy), T = id => this.own.text(id), bar = (path, data, name) => { const b = this.top.rect(path); return box([b[0], 0, b[2], low], { ...data, look: path }, name); };
     this.speeds = [['s0', 0, 1284], ['s1', .5, 1280], ['s2', 1, 1288], ['s3', 4, 1275]].map(([k, v, id]) => { s.top.kids.mcSpeeds.kids[k] ??= {}; return bar('top.mcSpeeds.' + k, { act: 'speed', v }, T(id)); });
     for (const k of ['bQuit', 'bRestart']) s.top.kids[k] ??= {}; const was = this.asked; this.asked = ''; s.top.kids.bQuit.frame = s.top.kids.bRestart.frame = 1; bar('top.bQuit', { act: 'ask', v: 'quit' }, T(1301)); bar('top.bRestart', { act: 'ask', v: 'restart' }, T(1293)); bar('top.40', { act: 'setup' }, T(1306));
     this.shop = Hud.CARDS.map(([name, , , label], i) => { const r = g.top + (i >> 1) * g.step, c = g.x + (i % 2) * g.cell, b = this.right.button([c, r, c + g.cell, r + g.step], { act: 'build', build: i, look: 'ui.' + name }, T(label)); b.strip = (r + .66 * g.step) * Screen.now.cy; return b; });
-    this.acts = [216, 290, 400].map(t => { const b = this.right.button([P.actX - 10, t - 14, V.W, t + 52], { act: 'none' }, ''); b.hidden = true; return b; });
+    this.acts = P.acts.map(t => { const b = this.right.button([P.actX - 10, t - 14, V.W, t + 52], { act: 'none' }, ''); b.hidden = true; return b; });
     this.el = { extra: extra || Object.assign(document.createElement('div'), { className: 'extra', hidden: true }) }; this.el.extra.style.zIndex = 'auto'; root.append(this.el.extra); this.offer(this.can); this.speedLook(); this.rows(); for (const w of this.warnings) w.y = undefined; this.warn0(); if (was) this.ask(was); if (this.told) this.remind(this.told, this.folded); if (this.window) this.again?.();
   }
   /** Changes a part of the panel and the structures: the panel is on two canvases. */
-  ui(path, change) { const right = /^(b[A-Z]|mc(Miners|Missiles|Upgrade|Recycle|Pulser|Plasma)\b)/.test(path); (right ? this.right : this.left).set('ui.' + path, change); }
+  ui(path, change) { const right = /^(b[A-Z]|mc(Miners|Missiles|Upgrade|Recycle|Pulser|Plasma|Energy|EnergyTxt|MineralsTxt|MPMTxt)\b)/.test(path); (right ? this.right : this.left).set('ui.' + path, change); }
   /** Makes a bar `width` units long, as the original's `_width` does. */
   long(scene, path, width) { const o = scene.find(path), b = this.stage.box(o.id, o.s); scene.set(path, { sx: Math.max(0, width || 0) / (b[2] - b[0]) }); }
   page(frame) { if (this.s.left.frame === frame) return; for (const [c, k] of [[this.left, 'left'], [this.right, 'right']]) { c.all(); this.s[k].frame = frame; } this.panelBlock.hidden = frame < 3; for (const b of this.shop) b.hidden = frame > 3 || !this.offered(b); if (frame < 4) for (const b of this.acts) b.hidden = true; }
@@ -82,8 +82,8 @@ class Hud {
     }
   }
   rows() { const h = this.hud = this.rules.hud(); this.stockRows(h); this.shown = null; this.stock(h.minerals); }
-  stockRows(h) { if (h.full) this.long(this.left, 'ui.mcEnergy.bar', 100 / h.full * h.energy); /* with no storage left the bar stays as it was, as in the original */ this.ui('mcEnergyTxt', { text: `${Math.trunc(h.energy)} energy (${h.full ? Math.trunc(100 / h.full * h.energy) : 0}%)` }); this.ui('mcMPMTxt', { text: Hud.n(h.income) + ' minerals per minute' }); }
-  stock(m) { if (m === this.shown) return; this.shown = m; const c = m > 200 ? '00ff00' : 'a0ee18'; /* the original has four more colours that it never reaches */ this.ui('mcMineralsTxt', { text: Hud.n(m) + ' minerals', colour: [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)).concat(1) }); }
+  stockRows(h) { if (h.full) this.long(this.right, 'ui.mcEnergy.bar', 100 / h.full * h.energy); /* with no storage left the bar stays as it was, as in the original */ this.ui('mcEnergyTxt', { text: `${Math.trunc(h.energy)} energy\n${h.full ? Math.trunc(100 / h.full * h.energy) : 0}%` }); this.ui('mcMPMTxt', { text: Hud.n(h.income) + ' mpm' }); }
+  stock(m) { if (m === this.shown) return; this.shown = m; const c = m > 200 ? '00ff00' : 'a0ee18'; /* the original has four more colours that it never reaches */ this.ui('mcMineralsTxt', { text: Hud.n(m) + 'm', colour: [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)).concat(1) }); }
   afford(m) { for (const [name, , price] of Hud.CARDS) this.ui(name + '.bRelay', { frame: m < price ? 2 : 1 }); }
   refresh() {
     const h = this.hud = this.rules.hud(); if (this.pace !== h.speed && !this.window && !h.over) this.speedLook(); if (h.over) { if (this.window !== 'end') { if (h.over === 2) this.goal(h); this.end(h); } return; } this.goal(h); if (this.s.left.frame === 1) this.afford(h.minerals); this.panel(); this.waves(h);
@@ -104,7 +104,7 @@ class Hud {
   warn(type, n) { this.warnings.push({ id: this.fell++, type, n, until: this.clock + 20000, v: 0, y: undefined }); this.warn0(); }
   /** One canvas over the panel, as high as it has to be. */
   warn0() {
-    this.warning?.drop(); this.warning = null; if (!this.warnings.length) return; const n = this.warnings.length, m = this.at.mcUI.m, b = this.stage.bounds(Hud.WARN, {}, [1, 0, 0, 1, m[4], m[5]], true), top = 350 - 20 * n + b[1] - 10; this.warning = new Scene(this.root, this.stage, [b[0] - 1, top, b[2] - b[0] + 2, 350 + b[3] - top]); this.root.insertBefore(this.warning.canvas, this.left.canvas);
+    this.warning?.drop(); this.warning = null; if (!this.warnings.length) return; const n = this.warnings.length, m = this.at.mcUI.m, b = this.stage.bounds(Hud.WARN, {}, [1, 0, 0, 1, m[4], m[5]], true), top = 350 - this.places.up - 20 * n + b[1] - 10; this.warning = new Scene(this.root, this.stage, [b[0] - 1, top, b[2] - b[0] + 2, 350 + b[3] - top]); this.root.insertBefore(this.warning.canvas, this.left.canvas);
     this.warnings.forEach((w, i) => { w.y ??= -20 * i; const [name, colour] = SHIPS[w.type] || SHIPS[8]; this.warning.add('w' + w.id, Hud.WARN, [1, 0, 0, 1, m[4], m[5] + w.y], { kids: { mcIcon: { frame: w.type }, mcText: { text: `${w.n} ${name} detected`, colour: [1, 3, 5].map(k => parseInt(colour.slice(k, k + 2), 16)).concat(1) } } }); });
   }
   moveWarning(w) { const t = this.warning.items.find(i => i.name === 'w' + w.id); this.warning.mark(t.name); t.m = [1, 0, 0, 1, t.m[4], this.at.mcUI.m[5] + w.y]; this.warning.mark(t.name); }
