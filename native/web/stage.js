@@ -102,6 +102,15 @@ class Stage {
     const b = this.box(id, s, soft); if (!b) return null; const p = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
     if (this.game.tag(id) && !this.kinds.has(id) && !this.game.part(id).layers && (m[1] || m[2])) return this.turned(id, s, m, soft); return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))];
   }
+  /** The box around what can be seen: what a mask cuts away does not count (a shine moving over a tab, say, is far wider than the tab). For fingers. */
+  visible(id, s, m) {
+    if (this.kinds.get(id) || !this.game.tag(id) || this.game.part(id).layers) return this.bounds(id, s, m); let o = s?.box ? this.bounds(id, { box: s.box }, m) : null, masks = [];
+    for (const c of this.children(id, s)) {
+      masks = masks.filter(k => c.depth <= k.until); if (c.hidden) continue; let b = this.visible(c.id, c.s, Stage.mul(m, c.m)); if (c.clip) { masks.push({ until: c.clip, b }); continue; }
+      for (const k of masks) b = b && k.b && Stage.meet(b, k.b) ? [Math.max(b[0], k.b[0]), Math.max(b[1], k.b[1]), Math.min(b[2], k.b[2]), Math.min(b[3], k.b[3])] : null; o = Stage.join(o, b);
+    }
+    return o;
+  }
   /** A turned clip: the box around the turned boxes of what is in it. */
   turned(id, s, m, soft) { let o = null; for (const c of this.children(id, s)) if (!c.hidden) o = Stage.join(o, this.grown(this.bounds(c.id, c.s, Stage.mul(m, c.m), soft), c, soft)); return o; }
   static join(a, b) { return !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]; }

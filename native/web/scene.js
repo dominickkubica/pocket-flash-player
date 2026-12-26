@@ -61,7 +61,7 @@ class Scene {
   /** An invisible button over a part, or over a box of the stage. `data` becomes data-*; `label` is for screen readers. */
   button(where, data, label, least = 0) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', label); Object.assign(b.dataset, data); b.where = where; b.least = least; this.buttons.push(b); this.root.append(b); this.place(b); return b; }
   place(b) {
-    let r = typeof b.where === 'string' ? this.rect(b.where) : b.where; if (!r) { b.hidden = true; return; } const s = this.s; r = [r[0] * s.cx, r[1] * s.cy, r[2] * s.cx, r[3] * s.cy]; const gx = Math.max(0, b.least - (r[2] - r[0])) / 2, gy = Math.max(0, b.least - (r[3] - r[1])) / 2;
+    const o = typeof b.where === 'string' && this.find(b.where); let r = o ? this.stage.visible(o.id, o.s, o.m) : typeof b.where === 'string' ? null : b.where; if (!r) { b.hidden = true; return; } const s = this.s; r = [r[0] * s.cx, r[1] * s.cy, r[2] * s.cx, r[3] * s.cy]; const gx = Math.max(0, b.least - (r[2] - r[0])) / 2, gy = Math.max(0, b.least - (r[3] - r[1])) / 2;
     b.style.cssText = `position:absolute;left:${r[0] - gx}px;top:${r[1] - gy}px;width:${r[2] - r[0] + gx * 2}px;height:${r[3] - r[1] + gy * 2}px`;
   }
   /** Takes it off the screen. A phone counts the memory of a canvas until its size is 0. */
