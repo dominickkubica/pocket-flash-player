@@ -137,7 +137,7 @@ const Upscale=(()=>{
   return{l:[...all].filter(([id,o])=>use.has(id)&&!no.has(id)&&o.w<=MAX&&o.h<=MAX&&o.w>1&&o.h>1).map(([id,o])=>({...o,id,x:b.subarray(o.p,o.e),a:o.c===35?6+u32(b,o.p+2):o.e-o.p})),use}}
  async function run(b){try{
   if(b[0]!==70||typeof CompressionStream==='undefined'||typeof DecompressionStream==='undefined'||typeof createImageBitmap==='undefined')return b;
-  const{l,use}=list(b);try{const blue=upgradedMiner(b);for(const o of l)o.blue=blue.has(o.id)}catch(e){}await draw(l);const done=l.filter(o=>o.out);if(!done.length)return b;
+  const{l,use}=list(b);try{const blue=upgradedMiner(b);for(const o of l)o.blue=blue.has(o.id)}catch(e){}await draw(l);const done=l.filter(o=>o.out);api.whole=done.length===l.length;api.short=l.length-done.length;if(!done.length)return b;
   const src=b.slice(),parts=[];let at=0,n=0;const add=x=>{parts.push(x);n+=x.length};
   for(const o of done.sort((x,y)=>x.s-y.s)){
    for(const[t,k]of use.get(o.id))put(src,t,k,Math.round(sget(src,t,k)/4));
@@ -145,5 +145,5 @@ const Upscale=(()=>{
   add(src.subarray(at));const out=new Uint8Array(n);let q=0;for(const x of parts){out.set(x,q);q+=x.length}
   new DataView(out.buffer).setUint32(4,n,true);return out;
  }catch(e){console.warn('Upscale: using the original pictures. '+(e.message||e));return b}}
- return{run};
+ const api={run,whole:false};return api;
 })();

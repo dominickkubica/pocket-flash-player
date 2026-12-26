@@ -121,7 +121,7 @@ const Swf = (() => {
       const n = u32(b, t.p + 2), im = await image(clean(b.subarray(t.p + 6, t.p + 6 + n))), al = await inflate(b.subarray(t.p + 6 + n, t.e));
       const c = new OffscreenCanvas(im.width, im.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
       const d = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < al.length; i++) { const a = al[i], k = i * 4; for (let q = 0; q < 3; q++) d.data[k + q] = a ? Math.min(255, Math.round(d.data[k + q] * 255 / a)) : 0; d.data[k + 3] = a; }
-      return createImageBitmap(d, { premultiplyAlpha: 'none' });
+      return createImageBitmap(d); // Safari draws pictures that are not multiplied by their transparency with glaring edges
     }
     if (t.c === 20 || t.c === 36) {
       const f = b[t.p + 2], w = u16(b, t.p + 3), h = u16(b, t.p + 5), has = t.c === 36, d = await inflate(b.subarray(t.p + (f === 3 ? 8 : 7), t.e)), o = new ImageData(w, h), k = has ? 4 : 3, n = f === 3 ? b[t.p + 7] + 1 : 0, row = f === 3 ? w + 3 & ~3 : f === 4 ? w * 2 + 3 & ~3 : w * 4;
@@ -131,7 +131,7 @@ const Swf = (() => {
         else if (f === 5) { const q = y * row + x * 4; put(i, d[q + 1], d[q + 2], d[q + 3], d[q]); }
         else { const v = d[y * row + x * 2] << 8 | d[y * row + x * 2 + 1]; put(i, (v >> 10 & 31) * 255 / 31, (v >> 5 & 31) * 255 / 31, (v & 31) * 255 / 31, 255); }
       }
-      return createImageBitmap(o, { premultiplyAlpha: 'none' });
+      return createImageBitmap(o);
     }
     throw Error('picture type ' + t.c);
   }

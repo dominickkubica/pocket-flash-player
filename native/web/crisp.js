@@ -63,7 +63,7 @@ const Crisp = (() => {
   const sharpen = (id, im, points) => { const { w } = Icons.ALL.get(id); return lit(im, w, (x, n) => { x.scale(n / im.width, n / im.width); Icons.outline(x, id, im.width); }, Math.max(4, 2 * Math.round(points / w / 2)), w === 15 ? { hold: .7, soft: .13 } : {}); };
 
   // ---- all of them: the game opens with what is kept on the phone; what is missing is made later, in the menu, a few at a time ----
-  const LOOK = 2; // Raise it when the pictures change: then every phone makes them anew.
+  const LOOK = 3; // Raise it when the pictures change: then every phone makes them anew.
   const NAME = 'structures', BATCH = 24, missing = new Map(), shown = new Map(); let made = new Map(), have, kept, busy = false;
   const decode = async bytes => { try { return await createImageBitmap(new Blob([bytes], { type: 'image/png' })); } catch { return null; } };
   /** Never holds up the game: a phone that does not answer in time counts as having none. */

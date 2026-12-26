@@ -1,10 +1,10 @@
 // One mission on the screen: the picture sheet, the background, the stars and the camera around the rules in sim.wasm.
 'use strict';
 class Mission {
-  /** `file`: the player's zip. `sim`: exports of sim.wasm. `which`: word in the name of the game's file, 'missions' or 'thespacegame'. */
+  /** `file`: the player's zip, or { bytes } of the game file with its small pictures enlarged. `sim`: exports of sim.wasm. `which`: word in the name of the game's file, 'missions' or 'thespacegame'. */
   static async open(canvas, file, sim, which = 'missions') {
     const m = new Mission(); m.sim = sim; m.view = new View(canvas);
-    m.game = Swf.open(await Upscale.run(await Swf.unzip(file, which)));
+    m.game = Swf.open(file.bytes || await Upscale.run(await Swf.unzip(file, which)));
     m.art = Art.pieces(m.game); m.images = await Art.prepare(m.game, m.art.pieces);
     m.camera = { x: 0, y: 0, zoom: 100, stars: 100 }; m.stars = []; return m;
   }

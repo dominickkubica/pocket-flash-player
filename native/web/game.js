@@ -5,6 +5,8 @@ const Game = (() => {
   const KEYS = { settings: 'settings', progress: g => 'progress/' + g.id, taken: 'old-progress-taken' };
   /** `state`: start, load, list, play. */
   let state = 'start', game, sim, mission, level, ui, sound, now, menu, picked, stage;
+  /** The game file with its small pictures enlarged; the screen that `stage` was made for; all that a mission needs, once it is there. */
+  let bytes, staged = '', ready, opened = false;
   /** Whether the graphics are there, and whether a test holds the game. */
   let graphics = true, held = false;
   /** The rules go on only then. Worked out each time, so nothing can leave it wrong. */
@@ -60,22 +62,41 @@ const Game = (() => {
   };
 
   // ---- loading a game ----
+  /** The game file with its small pictures enlarged, which takes a while: kept for the next time. */
+  async function large(file, g) {
+    const LARGE = 1, b = new Uint8Array(file.buffer || file), name = g.word + '-large'; let sum = b.length; for (let i = 0; i < b.length; i += 997) sum = (sum * 31 + b[i]) >>> 0; const key = LARGE + '/' + b.length + '/' + sum;
+    const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); sign = name + '/' + key; if (kept?.key === key) return kept.bytes;
+    const small = await Swf.unzip(file, g.word), before = small.length, made = await Upscale.run(small); if (made.length > before && Upscale.whole) Store.keep(name, { key, bytes: made }).catch(() => { }); return made;
+  }
+  /** The game's interface laid out for this screen; kept for the last screen it was made for. */
+  let sign = '';
+  async function laid(wide) {
+    const LAID = 1, name = game.word + '-laid', key = [LAID, sign, JSON.stringify(wide)].join(); const kept = await Promise.race([Store.file(name).catch(() => null), new Promise(ok => setTimeout(ok, 2000))]); if (kept?.key === key) { PhoneLayout.places = { ...kept.places, note: f => kept.places.note[f] }; return kept.bytes; }
+    const made = PhoneLayout.game(bytes, wide); Store.keep(name, { key, bytes: made, places: { ...PhoneLayout.places, note: Array.from({ length: 200 }, (_, f) => { try { return PhoneLayout.places.note(f); } catch { return null; } }) } }).catch(() => { }); return made;
+  }
   async function load(g) {
-    state = 'load'; game = g; say(''); phase('game file'); size = ''; making = mission = ui = null; // nothing of an attempt that failed
+    state = 'load'; game = g; say(''); phase('game file'); size = staged = ''; making = mission = ui = stage = bytes = sound = ready = null; opened = false; // nothing of an attempt that failed
     try {
       const file = await Store.file(g.word) || await Store.earlier(g.earlier); if (!file) { waiting(''); return start(); }
+      const later = async () => {
       const wasm = fetch('web/sim.wasm').then(r => { if (!r.ok) throw Error('web/sim.wasm is missing'); return r.arrayBuffer(); }), sounds = Swf.unzip(file, g.word).then(Sound.open);
       sim = (await WebAssembly.instantiate(await wasm)).instance.exports;
-      map.hidden = box.hidden = false; phase('pictures'); mission = await Mission.open(map, file, sim, g.word); phase('screen'); await fit(true); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
-      phase('sounds'); sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui0.hidden = false; ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, fine, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
-      phase('graphics'); await mission.warmUp(); phase(''); waiting(''); Crisp.opened(); list(); requestAnimationFrame(tick);
+      mission = await Mission.open(map, { bytes }, sim, g.word); size = ''; await fit(); level = Level.open(mission.game, sim); sim.set_rng(crypto.getRandomValues(new Uint32Array(1))[0] % 0x7ffffffe + 1);
+      sound = await sounds; if (!$('sheet').hidden) sound.pause(true); ui = await (game.Screen || Interface).open(ui0, mission, { stage, key: Store.key(KEYS.settings), sound, quit: list, fine, restart: again => begin(now.id, now.difficulty, again, true), next: () => begin(now.next, now.difficulty), ended });
+      await mission.warmUp(); Crisp.opened(); opened = true; if (!$('sheet').hidden) loudness(); setTimeout(sharper, 1000);
+      };
+      const broken = e => { failed('The game did not load.', e); map.hidden = ui0.hidden = menu0.hidden = box.hidden = true; start(); };
+      bytes = await large(file, g); box.hidden = false; phase('screen');
+      // The menu needs only a little of the game. What a mission needs is made behind it.
+      if (g.drawn) { await fit(); phase(''); waiting(''); list(); beat(); await menu.ready; await new Promise(ok => setTimeout(ok, 60)); ready = later(); ready.catch(broken); }
+      else { phase('pictures'); map.hidden = ui0.hidden = false; await (ready = later()); phase(''); waiting(''); list(); beat(); }
     } catch (e) { failed('The game did not load.', e); map.hidden = ui0.hidden = box.hidden = true; start(); }
   }
   /** The map covers the screen; the newest size wins if the phone is turned again while a size is being made. */
   let size = '', making = null;
   async function fit() {
-    const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!mission || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner();
-    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); mission.resize(w, h); stage?.free(); stage = new Stage(Swf.open(PhoneLayout.game(mission.game.bytes, S.wide))); if (state === 'list') menu?.resize?.(stage); if (now) { await mission.setBackground(now.background); } mission.placeStars(); await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
+    const S = Screen.measure(game?.rows), k = S.dpr, w = Math.round(S.w * k), h = Math.round(S.h * k), want = JSON.stringify(S); if (!bytes || want === size) return making; size = want; Screen.now = S; Screen.turn(box, S); corner();
+    return making = (async () => { await making?.catch(() => { }); if (want !== size) return; Resolution.begin(); mission?.resize(w, h); if (staged !== want) { const file = await laid(S.wide); if (want !== size) return; stage?.free(); stage = new Stage(Swf.open(file)); staged = want; if (state === 'list') menu?.resize?.(stage); } if (!mission) return Resolution.done(); if (now) { await mission.setBackground(now.background); } mission.placeStars(); await ui?.layout(stage); if (now && state !== 'load') mission.draw(2); Resolution.done(); })().catch(e => { if (want !== size) return; if (!Resolution.lower()) throw e; Resolution.look(); size = ''; making = null; return fit(); });
   }
   // Turned right round the size stays the same and only the free edges move, some phones without a resize and only after a while.
   const refit = () => fit()?.catch(e => failed('The screen could not be redrawn.', e));
@@ -89,15 +110,15 @@ const Game = (() => {
 
   // ---- mission list ----
   function list() {
-    state = 'list'; now = null; map.hidden = ui0.hidden = true; sound.menu(); page.hidden = true; menu0.hidden = false; menu0.replaceChildren(); menu0.className = ''; corner(); const root = document.createElement('div'); menu0.append(root);
-    menu = new game.Menu(root, game.drawn ? stage : mission.game, { progress: progress(game), start: (id, difficulty) => begin(id, difficulty), back: leave, click: () => sound.button('buttonClick'), over: () => sound.button('buttonOver'), sound });
+    state = 'list'; now = null; map.hidden = ui0.hidden = true; sound?.menu(); page.hidden = true; menu0.hidden = false; menu0.replaceChildren(); menu0.className = ''; corner(); const root = document.createElement('div'); menu0.append(root);
+    menu = new game.Menu(root, game.drawn ? stage : mission.game, { progress: progress(game), start: (id, difficulty) => begin(id, difficulty), back: leave, click: () => sound?.button('buttonClick'), over: () => sound?.button('buttonOver'), sound });
     setTimeout(sharper, 1500);
   }
   /** In the menu, never during a mission: makes the sharp structures that are missing and then draws the sheet with them. */
   let fresh = false;
   async function sharper() {
-    if (state !== 'list') return; if (await Crisp.finish(() => state === 'list')) fresh = true;
-    if (fresh && state === 'list') { fresh = false; size = ''; refit(); }
+    if (state !== 'list' || !opened) return; if (await Crisp.finish(() => state === 'list')) fresh = true;
+    if (fresh && state === 'list') { fresh = false; size = staged = ''; refit(); }
   }
 
   // ---- the round button in the corner, and what it opens ----
@@ -113,7 +134,9 @@ const Game = (() => {
 
   // ---- a mission ----
   async function begin(id, difficulty, again = false, replay = false) {
-    if (state === 'load') return; state = 'load'; held = false; page.hidden = menu0.hidden = true; map.hidden = ui0.hidden = false;
+    if (state === 'load') return; state = 'load'; held = false;
+    if (!opened) { phase('mission'); try { while (!ready) await new Promise(ok => setTimeout(ok, 20)); await ready; } catch { return; } phase(''); waiting(''); }
+    page.hidden = menu0.hidden = true; map.hidden = ui0.hidden = false;
     try {
       sound.begin(); const m = level.start(id, difficulty, again); now = { ...m, id, difficulty };
       mission.setStars(m.stars); await making; await mission.setBackground(m.background); await mission.openFilms('web/');
@@ -129,10 +152,11 @@ const Game = (() => {
   }
   let time = 0, last = 0, quiet = 0;
   function step() { sim.begin_frame(); if (game.drawn) ui.step(); sim.run_frame(); if (!game.drawn) ui.step(); }
+  let beating = false; const beat = () => { if (!beating) { beating = true; requestAnimationFrame(tick); } };
   function tick(t) {
     requestAnimationFrame(tick); const gap = Math.min(last ? t - last : 0, 200); last = t; time += gap;
     if (running()) { while (time >= STEP) { step(); sound.step(sim); time -= STEP; } ui.frame(gap); mission.draw(time / STEP); }
-    else { if (state === 'list' && $('sheet').hidden) menu?.tick?.(gap); while (time >= STEP) { if ($('sheet').hidden) sound.frame(null); time -= STEP; } }
+    else { if (state === 'list' && $('sheet').hidden) menu?.tick?.(gap); while (time >= STEP) { if ($('sheet').hidden) sound?.frame(null); time -= STEP; } }
   }
 
   // ---- leaving the page and coming back ----
@@ -141,5 +165,5 @@ const Game = (() => {
 
   if (!inside && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
   Resolution.open(); Resolution.look(); takeOld(); const wanted = GAMES.find(g => g.id === inside); if (wanted) load(wanted); else start();
-  return { begin, get state() { return state; }, get now() { return now; }, get parts() { return { sim, mission, ui, sound, level, menu }; }, get running() { return running(); }, stop() { held = true; }, step, pictures: () => { ui.frame(0); mission.draw(2); } };
+  return { begin, get state() { return state; }, get now() { return now; }, get parts() { return { sim, mission, ui, sound, level, menu }; }, get running() { return running(); }, get opened() { return opened; }, stop() { held = true; }, step, pictures: () => { ui.frame(0); mission.draw(2); } };
 })();
