@@ -155,7 +155,7 @@ const Swf = (() => {
     const placed = name => { for (const { c, p } of root) { const r = new Bits(b, p), f = r.byte(); if (c === 70) r.byte(); r.word(); const id = f & 2 ? r.word() : 0; if (f & 4) r.matrix(); if (f & 8) r.colours(); if (f & 16) r.word(); if (f & 32 && r.text() === name) return id; } };
     /** The stage itself as a clip. */
     const stage = () => once('stage', () => clip(b, { p: head(b) - 4, e: b.length }));
-    return { bytes: b, films, stage, tag: id => at.get(id), classes, scripts: n => scripts.filter(s => s[0] === n).map(s => s.slice(1)), part, id: n => names.get(n), placed, bitmap: id => once('b' + id, () => bitmap(b, at.get(id), tables)) };
+    const game = { bytes: b, films, stage, tag: id => at.get(id), classes, scripts: n => scripts.filter(s => s[0] === n).map(s => s.slice(1)), part, id: n => names.get(n), placed, bitmap: id => once('b' + id, async () => { const image = await bitmap(b, at.get(id), tables), icon = typeof Crisp !== 'undefined' && Icons.has(game, id, image) ? await Crisp.get(id, image) : null; if (icon) image.icon = icon; return image; }) }; return game;
   }
 
   /** Takes the largest .swf with the given word in its name out of a zip file. */

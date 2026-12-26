@@ -52,6 +52,7 @@ const Art = (() => {
           if (f.gradient) { const g = f.gradient === 'linear' ? x.createLinearGradient(-16384, 0, 16384, 0) : x.createRadialGradient(f.focus * 16384, 0, 0, 0, 0, 16384); for (const [o, c] of f.stops) g.addColorStop(o, css(c)); return g; }
           const im = images.get(f.bitmap); return im && x.createPattern(im, f.repeat ? 'repeat' : 'no-repeat');
         };
+        const own = fill && images.get(fill.bitmap); if (own?.icon) { x.save(); x.clip('evenodd'); if (fill.m) x.transform(...fill.m); Icons.paint(x, own.icon, own.width); x.restore(); continue; }
         if (fill) { const st = style(fill); if (!st) continue; if (fill.m) { x.transform(...fill.m); } x.fillStyle = st; x.imageSmoothingQuality = 'high'; x.fill('evenodd'); }
         else { x.strokeStyle = line.fill ? style(line.fill) : css(line.colour); x.lineWidth = Math.max(line.width, thin * 20 / size); x.lineCap = ['round', 'butt', 'square'][line.cap || 0]; x.lineJoin = ['round', 'bevel', 'miter'][line.join || 0]; x.stroke(); }
       }

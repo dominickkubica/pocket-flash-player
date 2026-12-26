@@ -196,7 +196,8 @@ class Interface {
     if (now - this.sold.t < 400 && Math.hypot(x - this.sold.x, y - this.sold.y) < 60) { this.sold.t = now; return; }
     if (b.ariaDisabled === 'true' && act !== 'build') return;
     if (act === 'speed' || act === 'setup' || act === 'ask') this.options.sound?.button('buttonClick');
-    const s = this.about, spend = () => { this.sold = { t: now, x, y }; };
+    // The panel is up to ten steps old: ask again what is chosen now, so that a new station with the old one's number is never upgraded or sold in its place.
+    const s = this.about = this.chosen ? this.rules.selected() : null, spend = () => { this.sold = { t: now, x, y }; }; if (!s && /^(toggle|upgrade|pulse|plasma|sell)$/.test(act)) { this.select(0); return; }
     switch (act) {
       case 'speed': this.rules.speed(+v); this.refresh(); break;
       case 'build': this.closeNote(); if (this.carrying === b) this.stopCarry(); else this.startCarry(b); break;

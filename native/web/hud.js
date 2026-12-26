@@ -15,7 +15,7 @@ class Hud {
     Object.assign(this, { steps: 0, clock: 0, chosen: 0, about: null, carrying: null, multi: false, wave: -1, window: '', sold: { t: -1e9 }, warnings: [], flash: new Map(), often: 1, seen: null, alert: 0, asked: '', told: 0, fell: 0, hud: this.rules.hud(), was: 'space' });
     // What each part of the original's screen shows, by the names it has there.
     const goal = L < 3 ? 4 : L === 11 ? 3 : (L > 7 && L < 11) || L === 13 || L === 103 || L === 106 || L === 109 ? 2 : 1;
-    this.s = { top: { kids: { mcGoal: { frame: goal, kids: { mcCounterTxt: { text: '00:00' }, mcMinerals: { kids: { bar: { sx: 0 }, alert: { frame: 1 } } }, mcButton: { frame: 1 } } }, mcSpeeds: { kids: {} } } }, left: { frame: 1, kids: {} }, right: { frame: 1, kids: {} }, mini: { kids: { mcMap: { passing: true, after: (x, k) => this.dots(x, k) }, mcFrame: {} } } };
+    this.s = { top: { kids: { mcGoal: { frame: goal, kids: { mcCounterTxt: { text: '00:00' }, mcMinerals: { kids: { bar: { sx: 0 }, alert: { frame: 1 } } }, mcButton: { frame: 1 } } }, mcSpeeds: { kids: {} } } }, left: { frame: 1, kids: {} }, right: { frame: 1, kids: {} }, mini: { kids: { mcMap: { hide: true }, mcFrame: {} } } };
     // Nothing of the last level's lesson or fleet stays, and the map can be moved again.
     this.camera.fixed = this.camera.sized = false; this.lesson = this.fleet = this.sent = null; this.root.classList.remove('told-left', 'told-wide', 'lesson'); if (this.el) { this.el.extra.className = 'extra'; this.el.extra.hidden = true; this.el.extra.replaceChildren(); }
     if (this.top) { this.camera.goal = null; this.camera.set(0, 0, 100); this.applySettings(); this.build(); this.first.sleep?.(this); if (L < 3 || L === 11 || L === 13) this.first.begin(this, m); else if (L > 100 && m?.fresh) this.remind(L - 100); this.refresh(); }
@@ -30,10 +30,10 @@ class Hud {
     this.rules.hair(S.dpr); this.camera.changed = true; this.build(); this.frame(0);
   }
   build() {
-    const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
+    this.pieces = null; const { stage, root, at, s } = this, V = Screen.now.wide, P = this.places = PhoneLayout.places, g = P.g, extra = this.el?.extra, x0 = V.L - 6; for (const c of root.querySelectorAll('canvas')) c.width = c.height = 0; root.replaceChildren(); this.info = this.reminder = this.shade = this.dark = this.warning = null;
     const scene = area => new Scene(root, stage, area), box = (where, data, label) => this.top.button(where, data, label);
     this.top = scene([0, 0, V.W, 92 * g.T]).add('top', at.mcUItop.id, at.mcUItop.m, s.top); this.left = scene([0, 357, Math.max(V.L + 632, 702, V.L + 727), 143]).add('ui', at.mcUI.id, at.mcUI.m, s.left).add('graph', at.mcGraph.id, at.mcGraph.m, { frame: 2 });
-    const mini = this.stage.bounds(at.mcMinimap.id, s.mini, at.mcMinimap.m); this.mini = scene([at.mcMinimap.m[4] - 87, at.mcMinimap.m[5] - 62, 175, 125]).add('map', at.mcMinimap.id, at.mcMinimap.m, s.mini); this.right = scene([g.x - 6, g.top - 4, V.W - g.x + 6, 504 - g.top]).add('ui', at.mcUI.id, at.mcUI.m, s.right);
+    const mini = this.stage.bounds(at.mcMinimap.id, s.mini, at.mcMinimap.m); this.mini = scene([at.mcMinimap.m[4] - 87, at.mcMinimap.m[5] - 62, 175, 125]).add('map', at.mcMinimap.id, at.mcMinimap.m, s.mini); root.insertBefore(this.squares = document.createElement('canvas'), this.mini.canvas); this.stale = true; this.right = scene([g.x - 6, g.top - 4, V.W - g.x + 6, 504 - g.top]).add('ui', at.mcUI.id, at.mcUI.m, s.right); this.crisp();
     // What no finger goes through to the map: the top bar and the panels.
     const block = (x, y, w, h) => { const e = document.createElement('div'); e.style.cssText = `position:absolute;left:${x * Screen.now.cx}px;top:${y * Screen.now.cy}px;width:${w * Screen.now.cx}px;height:${h * Screen.now.cy}px`; root.append(e); return e; };
     block(0, 0, V.W, 25 * g.T); block(V.L - 2, 362, 332, 138); this.panelBlock = block(V.L + 338, 362, 290, 132); this.panelBlock.hidden = s.left.frame < 3; const map = block(at.mcMinimap.m[4] - 85, at.mcMinimap.m[5] - 60, 170, 120); map.dataset.map = '';
@@ -72,7 +72,14 @@ class Hud {
     this.clock += ms;
     if (this.keys?.size) this.steer(ms); const moved = this.camera.frame(ms); if (moved) { const c = this.mission.camera, k = (110 - c.zoom) / 600; this.mini.set('map.mcFrame', { x: -c.x / 24, y: -c.y / 24, sx: k, sy: k }); }
     if (this.over && (moved || this.steps - this.placed >= 10)) this.carry(...this.over); const d = this.dark; if (d && d.level < d.most) { d.wait += ms; const n = Math.min(d.most, Math.floor(d.wait / 25)); if (n !== d.level) d.canvas.style.opacity = (d.level = n) / 256; }
-    for (const s of [d, this.top, this.left, this.mini, this.right, this.warning, this.info, this.reminder, this.shade]) s?.flush();
+    for (const s of [d, this.top, this.left, this.mini, this.right, this.warning, this.info, this.reminder, this.shade]) s?.flush(); if (this.stale) { this.stale = false; this.dots(); }
+  }
+  /** The original lays its bevel over the word Info together with the strip under it, which cuts dark pieces out of the letters. Here only the strip gets it, so the word is clean. `Hud.cut`: as the original, to compare with it. */
+  crisp() {
+    for (const [name] of Hud.CARDS) {
+      const card = this.right.find('ui.' + name); if (!card) continue;
+      for (const c of this.stage.children(card.id, card.s)) if (c.name !== 'mcFlash' && c.name !== 'bRelay' && c.effects?.length && !Hud.cut) { this.ui(`${name}.${c.depth}`, { over: this.stage.children(c.id, c.s)[1]?.depth }); }
+    }
   }
   rows() { const h = this.hud = this.rules.hud(); this.stockRows(h); this.shown = null; this.stock(h.minerals); }
   stockRows(h) { if (h.full) this.long(this.left, 'ui.mcEnergy.bar', 100 / h.full * h.energy); /* with no storage left the bar stays as it was, as in the original */ this.ui('mcEnergyTxt', { text: `${Math.trunc(h.energy)} energy (${h.full ? Math.trunc(100 / h.full * h.energy) : 0}%)` }); this.ui('mcMPMTxt', { text: Hud.n(h.income) + ' minerals per minute' }); }
@@ -135,7 +142,9 @@ class Hud {
   act(b) {
     if (b.disabled) return; const { act, v } = b.dataset, now = performance.now(), r = Screen.box(b), x = r.x + r.width / 2, y = r.y + r.height / 2, click = () => this.options.sound?.button('buttonClick');
     // A second tap right after Recycle or Upgrade is meant for the button that was there.
-    if (now - this.sold.t < 400 && Math.hypot(x - this.sold.x, y - this.sold.y) < 60) { this.sold.t = now; return; } if (b.dataset.dim) return; const s = this.about, spend = () => { this.sold = { t: now, x, y }; };
+    if (now - this.sold.t < 400 && Math.hypot(x - this.sold.x, y - this.sold.y) < 60) { this.sold.t = now; return; } if (b.dataset.dim) return;
+    // The panel is up to ten steps old: ask again what is chosen now, so that a new station with the old one's number is never upgraded or sold in its place.
+    const s = this.about = this.chosen ? this.rules.selected() : null, spend = () => { this.sold = { t: now, x, y }; }; if (!s && /^(toggle|upgrade|pulse|plasma|sell)$/.test(act)) { this.select(0); return; }
     switch (act) {
       case 'speed': click(); if (!+v) this.stopCarry(); this.rules.speed(+v); this.hud = this.rules.hud(); this.speedLook(); break;
       case 'build': this.closeNote(); if (this.carrying === b) this.stopCarry(); else this.startCarry(b); break;
@@ -192,13 +201,34 @@ class Hud {
 
   // ---- minimap: small squares drawn with one line, as the original's scripts do ----
   /** Draws the squares again when one has moved: every step in small fights, less often in huge ones. */
-  track() { const d = this.rules.dots(), was = this.seen; this.often = Math.max(1, Math.ceil(d.length / 800)); if (was?.length === d.length && d.every((v, i) => v === was[i])) return; this.seen = d.slice(); this.mini.mark('map'); }
-  dots(x, m) {
-    const d = this.rules.dots(), k = Math.hypot(m[0], m[1]); x.lineCap = x.lineJoin = 'round'; x.globalAlpha = 1; let last = -1;
-    for (let i = 0; i < d.length; i += 4) {
-      const S = Math.max(2, d[i + 2] / 12) / 2, colour = d[i + 3], X = d[i] / 24, Y = d[i + 1] / 24, a = m[0] * (X - S / 2) + m[4], b = m[3] * (Y - S / 2) + m[5]; if (colour !== last) x.strokeStyle = '#' + (last = colour).toString(16).padStart(6, '0');
-      x.setTransform(m[0] * S, 0, 0, m[3] * S, m[0] * X + m[4] + Math.round(a) - a, m[3] * Y + m[5] + Math.round(b) - b); x.lineWidth = 1; x.beginPath(); x.moveTo(0, 1); x.lineTo(1, 1); x.lineTo(1, 0); x.lineTo(0, 0); x.stroke();
+  track() { const d = this.rules.dots(), was = this.seen; this.often = Math.max(1, Math.min(10, Math.ceil(d.length / 240))); if (was?.length === d.length) { let i = d.length; while (i && d[i - 1] === was[i - 1]) i--; if (!i) return; } this.seen = d.slice(); this.stale = true; }
+  /** The squares have a canvas of their own under the lines of the minimap, so nothing else is drawn when they move. */
+  dots() {
+    const { mini, squares } = this, W = mini.canvas.width, H = mini.canvas.height, d = this.rules.dots(); let P = this.pieces;
+    if (!P) {
+      const S = mini.s, { m } = mini.find('map.mcMap'), hole = mini.find('map.1'), at = m => Stage.mul([S.x, 0, 0, S.y, -mini.l, -mini.t], m); squares.width = W; squares.height = H; squares.style.cssText = mini.canvas.style.cssText;
+      const c = document.createElement('canvas'); c.width = W; c.height = H; const y = c.getContext('2d', { willReadFrequently: true }); this.stage.draw(y, hole.id, hole.s, at(hole.m), null, S.y); const cut = y.getImageData(0, 0, W, H).data;
+      // The dark ground is part of the same clip, so it is drawn here and not in the minimap.
+      const ground = mini.find('map.mcMap'); y.globalCompositeOperation = 'source-in'; y.setTransform(1, 0, 0, 1, 0, 0); const g = document.createElement('canvas'); g.width = W; g.height = H; this.stage.draw(g.getContext('2d', { willReadFrequently: true }), ground.id, { ...ground.s, hide: false }, at(ground.m), null, S.y); y.globalAlpha = 1; y.drawImage(g, 0, 0); const base = y.getImageData(0, 0, W, H).data; c.width = g.width = 0;
+      const x = squares.getContext('2d'); P = this.pieces = { kinds: new Map(), m: at(m), cut, base, x, data: x.createImageData(W, H) };
     }
+    // Every square sits on whole pixels, so all of one colour and size are the same picture: each kind is drawn once, then copied as numbers. That is far quicker than a line for each.
+    const { m, cut } = P, k = Math.hypot(m[0], m[1]), to = P.data.data; to.set(P.base);
+    for (let i = 0; i < d.length; i += 4) {
+      const S = Math.max(2, d[i + 2] / 12) / 2, key = d[i + 3] * 4096 + Math.round(S * 64); let p = P.kinds.get(key);
+      if (!p) {
+        const e = Math.ceil(k * S / 2 + 2), n = Math.ceil(k * S) + 2 * e, c = document.createElement('canvas'); c.width = c.height = n; const y = c.getContext('2d', { willReadFrequently: true }); y.lineCap = y.lineJoin = 'round'; y.strokeStyle = '#' + d[i + 3].toString(16).padStart(6, '0');
+        y.setTransform(m[0] * S, 0, 0, m[3] * S, e + m[0] * S / 2, e + m[3] * S / 2); y.lineWidth = 1; y.beginPath(); y.moveTo(0, 1); y.lineTo(1, 1); y.lineTo(1, 0); y.lineTo(0, 0); y.stroke();
+        const v = y.getImageData(0, 0, n, n).data, on = []; for (let q = 0; q < n * n; q++) if (v[q * 4 + 3]) on.push(q % n, Math.floor(q / n), v[q * 4], v[q * 4 + 1], v[q * 4 + 2], v[q * 4 + 3]); P.kinds.set(key, p = { e, on: Int32Array.from(on) }); c.width = 0;
+      }
+      const X = Math.round(m[0] * (d[i] / 24 - S / 2) + m[4]) - p.e, Y = Math.round(m[3] * (d[i + 1] / 24 - S / 2) + m[5]) - p.e, on = p.on;
+      for (let q = 0; q < on.length; q += 6) {
+        const a = X + on[q], b = Y + on[q + 1]; if (a < 0 || b < 0 || a >= W || b >= H) continue; const o = (b * W + a) * 4, A = on[q + 5] * cut[o + 3] / 255, B = to[o + 3]; if (!A) continue;
+        if (A === 255 || !B) { to[o] = on[q + 2]; to[o + 1] = on[q + 3]; to[o + 2] = on[q + 4]; to[o + 3] = A; continue; }
+        const f = A / 255, g = B / 255 * (1 - f), t = f + g; for (let c = 0; c < 3; c++) to[o + c] = (on[q + 2 + c] * f + to[o + c] * g) / t; to[o + 3] = t * 255;
+      }
+    }
+    P.x.putImageData(P.data, 0, 0);
   }
 
   // ---- windows ----

@@ -4,7 +4,7 @@
 class Stage {
   /** `game`: from Swf.open. Pictures are fetched by `ready`. */
   constructor(game) {
-    this.game = game; this.b = game.bytes; this.fonts = new Map(); this.texts = new Map(); this.kinds = new Map(); this.images = new Map(); this.paths = new WeakMap(); this.boxes = new Map(); this.sheets = new Map(); this.kept = 0;
+    this.game = game; this.b = game.bytes; this.fonts = new Map(); this.texts = new Map(); this.kinds = new Map(); this.images = new Map(); this.paths = new WeakMap(); this.boxes = new Map(); this.sheets = new Map(); this.shapes = new Map(); this.spare = new Map(); this.kept = 0;
     for (const t of Swf.tags(this.b)) { if ([11, 33, 37].includes(t.c)) this.kinds.set(Swf.u16(this.b, t.p), t); else if (t.c === 48 || t.c === 75) this.fonts.set(Swf.u16(this.b, t.p), t); }
   }
   /** Loads the pictures used by clip `id` and all inside it. */
@@ -115,15 +115,24 @@ class Stage {
   /** Draws thing `id` in state `s`; `m` takes its units to pixels. `one`: pixels per unit of the stage, which soft light goes by. */
   draw(x, id, s, m, tint = null, one = 1) {
     if (s?.hide) return; const t = this.kinds.get(id); if (t) return t.c === 37 ? this.drawField(x, id, s, m, tint) : this.drawText(x, id, m, tint);
-    if (!this.game.tag(id)) return s?.paint?.(x, m); const p = this.game.part(id); if (p.layers) return this.drawShape(x, p, m, tint); const masks = [];
+    if (!this.game.tag(id)) return s?.paint?.(x, m); const p = this.game.part(id); if (p.layers) return this.drawShape(x, p, m, tint); const masks = []; masks.back = to => { x = to; };
     s?.before?.(x, m);
     for (const c of this.children(id, s)) {
       while (masks.length && c.depth > masks.at(-1).until) masks.pop().end(); if (c.hidden) continue;
       const k = Stage.mul(m, c.m), q = Stage.tint(tint, c.tint); if (q && q.m[3] <= 0 && q.a[3] <= 0) continue; if (this.cull) { const b = this.grown(this.bounds(c.id, c.s, k, true), { effects: c.effects?.map(e => ({ ...e, bx: e.bx * one, by: e.by * one, distance: (e.distance || 0) * one })) }, true); if (!b || !Stage.meet(b, this.cull)) continue; }
-      if (c.clip) { const X = x, o = new OffscreenCanvas(X.canvas.width, X.canvas.height), g = o.getContext('2d'); x = g; masks.push({ until: c.clip, end: () => { const a = new OffscreenCanvas(o.width, o.height); this.draw(a.getContext('2d'), c.id, c.s, k, null, one); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in'; g.drawImage(a, 0, 0); X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha = 1; X.globalCompositeOperation = 'source-over'; X.drawImage(o, 0, 0); x = X; } }); continue; }
+      if (c.clip) { x = this.masked(x, c, k, one, masks); continue; }
       const how = { 8: 'lighter', 13: 'overlay', 3: 'multiply', 4: 'screen' }[c.blend]; if (c.effects?.length || how || c.cached) this.apart(x, c, k, q, one, how); else this.draw(x, c.id, c.s, k, q, one);
     }
     while (masks.length) masks.pop().end(); s?.after?.(x, m);
+  }
+  /** What follows is drawn on a sheet and cut to the shape of the mask. Sheets are kept for the next time, and so is the shape while it does not change. */
+  masked(X, c, k, one, masks) {
+    const w = X.canvas.width, h = X.canvas.height, r = this.cull || [0, 0, w, h], size = w + ' ' + h, o = (this.spare.get(size) || []).pop() || new OffscreenCanvas(w, h), g = o.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h);
+    masks.push({ until: c.clip, end: () => {
+      const key = Stage.lively(c.s) ? '' : `${c.id} ${c.depth} ${JSON.stringify(c.s)} ${k.map(v => v.toFixed(4))} ${size}`; let a = key && this.shapes.get(key);
+      if (!a) { a = new OffscreenCanvas(w, h); const cull = this.cull; this.cull = null; this.draw(a.getContext('2d'), c.id, c.s, k, null, one); this.cull = cull; if (key) { if (this.shapes.size > 5) { const [old, was] = this.shapes.entries().next().value; was.width = was.height = 0; this.shapes.delete(old); } this.shapes.set(key, a); } }
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in'; g.drawImage(a, 0, 0); X.setTransform(1, 0, 0, 1, 0, 0); X.globalAlpha = 1; X.globalCompositeOperation = 'source-over'; X.drawImage(o, r[0], r[1], r[2] - r[0], r[3] - r[1], r[0], r[1], r[2] - r[0], r[3] - r[1]); if (!this.spare.has(size)) { this.spare.clear(); this.spare.set(size, []); } this.spare.get(size).push(o); masks.back(X);
+    } }); return g;
   }
   static scaled(effects, one) { return (effects || []).map(e => ({ ...e, bx: (e.bx - 1) * one + 1, by: (e.by - 1) * one + 1, distance: (e.distance || 0) * one })); }
   /** A box with the full reach of soft light around it. */
@@ -141,11 +150,13 @@ class Stage {
     const list = Stage.scaled(c.effects, one).filter(e => e.passes && (e.bx > 1 || e.by > 1 || e.distance)); let [l, t, r, u] = Stage.spread([0, 0, w, h], list);
     l = Math.floor(l); t = Math.floor(t); const W = Math.ceil(r) - l, H = Math.ceil(u) - t, key = list.length && !Stage.lively(c.s) ? `${c.id} ${c.depth} ${JSON.stringify(c.s)} ${JSON.stringify(list)} ${m.slice(0, 4).map(v => v.toFixed(4))} ${(m[4] - b[0]).toFixed(2)} ${(m[5] - b[1]).toFixed(2)} ${W} ${H}` : ''; let sheet = key && this.sheets.get(key);
     if (sheet) { this.sheets.delete(key); this.sheets.set(key, sheet); } else {
-      sheet = new OffscreenCanvas(W, H); const g = sheet.getContext('2d', { willReadFrequently: list.length > 0 }), cull = this.cull; this.cull = null; this.draw(g, c.id, c.s, [m[0], m[1], m[2], m[3], m[4] - b[0] - l, m[5] - b[1] - t], null, one); this.cull = cull;
+      sheet = new OffscreenCanvas(W, H); const g = sheet.getContext('2d', { willReadFrequently: list.length > 0 }), cull = this.cull; this.cull = null; this.draw(g, c.id, c.s.over ? { ...c.s, kids: { ...c.s.kids, [c.s.over]: { hide: true } } } : c.s, [m[0], m[1], m[2], m[3], m[4] - b[0] - l, m[5] - b[1] - t], null, one); this.cull = cull;
       if (list.length) { const d = g.getImageData(0, 0, W, H); for (const e of list) Stage.light(d.data, W, H, e); g.putImageData(d, 0, 0); }
       if (key) { this.sheets.set(key, sheet); this.kept += W * H; for (const [k, v] of this.sheets) { if (this.kept < Stage.KEEP) break; this.sheets.delete(k); this.kept -= v.width * v.height; } }
     }
     x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = tint ? Math.max(0, Math.min(1, tint.m[3])) : 1; x.globalCompositeOperation = how || 'source-over'; x.drawImage(sheet, Math.round(b[0] + l), Math.round(b[1] + t)); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+    // `over`: the depth of a part that lies on top without the soft light, at the same pixels.
+    if (c.s?.over) { const X = Math.round(b[0] + l), Y = Math.round(b[1] + t); for (const o of this.children(c.id, c.s)) if (o.depth === c.s.over) this.draw(x, o.id, o.s, Stage.mul([m[0], m[1], m[2], m[3], m[4] - b[0] - l + X, m[5] - b[1] - t + Y], o.m), Stage.tint(tint, o.tint), one); }
   }
   /** Whether something in there draws itself, which cannot be kept. */
   static lively(s) { return !!s && (!!s.paint || !!s.before || !!s.after || s.passing || !!s.kids && Object.values(s.kids).some(Stage.lively)); }
@@ -184,6 +195,7 @@ class Stage {
         if (f.colour) return Stage.css(f.colour, tint); if (f.gradient) { const g = f.gradient === 'linear' ? x.createLinearGradient(-16384, 0, 16384, 0) : x.createRadialGradient(f.focus * 16384, 0, 0, 0, 0, 16384); for (const [o, c] of f.stops) g.addColorStop(o, Stage.css(c, tint)); return g; }
         const im = this.images.get(f.bitmap); if (tint) x.globalAlpha = Math.max(0, Math.min(1, tint.m[3])); return im && x.createPattern(im, f.repeat ? 'repeat' : 'no-repeat');
       };
+      const own = fill && this.images.get(fill.bitmap); if (own?.icon) { x.save(); x.clip(path, 'evenodd'); if (fill.m) x.transform(...fill.m); if (tint) x.globalAlpha = Math.max(0, Math.min(1, tint.m[3])); Icons.paint(x, own.icon, own.width); x.restore(); continue; }
       if (fill) { const st = style(fill); if (!st) continue; x.fillStyle = st; if (fill.bitmap !== undefined) { x.imageSmoothingEnabled = fill.smooth; x.imageSmoothingQuality = 'low'; } if (!fill.m) x.fill(path, 'evenodd'); else { x.save(); x.clip(path, 'evenodd'); x.transform(...fill.m); const k = fill.m, d = k[0] * k[3] - k[1] * k[2]; if (Math.abs(d) < 1e-12) { x.restore(); continue; } x.restore(); this.through(x, path, fill.m, M, st); } }
       else { x.strokeStyle = line.fill ? style(line.fill) : Stage.css(line.colour, tint); x.lineWidth = Math.max(line.width, 20 / size); x.lineCap = ['round', 'butt', 'square'][line.cap || 0]; x.lineJoin = ['round', 'bevel', 'miter'][line.join || 0]; x.miterLimit = 3; x.stroke(path); }
     }
