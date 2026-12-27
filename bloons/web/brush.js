@@ -16,7 +16,7 @@ class Brush {
   next() {
     while (this.free) { const hand = this.worker ? this.workers.reduce((a, b) => b.busy < a.busy ? b : a) : null; if (hand ? hand.busy > 1 : this.out.size) return; const w = this.lists[0].shift() || this.lists[1].shift() || this.lists[2].shift(); if (!w) return; w.sent = true; w.job.n = ++this.n; this.out.set(this.n, w); if (hand) { hand.busy++; hand.postMessage(w.job); } else { const { job } = w; setTimeout(() => Painter.work(job).then(r => this.heard({ ...r, n: job.n }), e => this.heard({ n: job.n, error: String(e) })), 3); } }
   }
-  heard(r, hand) { if (hand) hand.busy--; const w = this.out.get(r.n); this.out.delete(r.n); if (r.error) { this.error = r.error; console.error('painter: ' + r.error); } if (w) { this.made++; if (!w.job) w.done(r); else this.back.push(w, r); } this.next(); }
+  heard(r, hand) { if (hand) hand.busy--; if (r.bitmap) r.bitmap.close = Brush.empty; const w = this.out.get(r.n); this.out.delete(r.n); if (r.error) { this.error = r.error; console.error('painter: ' + r.error); } if (w) { this.made++; if (!w.job) w.done(r); else this.back.push(w, r); } this.next(); }
   /** Puts away what has come back: at most about `ms`, but always one. */
   take(ms) { const { back } = this; if (!back.length) return; const end = performance.now() + ms; let i = 0; do { const w = back[i], r = back[i + 1]; i += 2; w.done(r); r.bitmap?.close(); } while (i < back.length && performance.now() < end); back.splice(0, i); }
   get idle() { return !this.out.size && !this.back.length && !this.lists.some(l => l.length); }
@@ -24,6 +24,8 @@ class Brush {
   tidy() { if (this.worker) for (const w of this.workers) w.postMessage({ order: 'tidy' }); else Painter.stage?.free(); }
   held() { return !this.worker ? Promise.resolve([Painter.held()]) : Promise.all(this.workers.map(w => new Promise(r => { this.out.set(++this.n, { done: a => r(a.held) }); w.busy++; w.postMessage({ n: this.n, order: 'held' }); }))); }
 }
+/** Lets go of a picture's pixels. */
+Brush.empty = function () { this.data = null; };
 /** How many painters work side by side. */
 Brush.HANDS = 2;
 Brush.AT = new URL('painter.js', document.currentScript.src).href;

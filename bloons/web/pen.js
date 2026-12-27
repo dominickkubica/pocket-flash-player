@@ -18,11 +18,7 @@ class Pen {
       `in vec2 t;flat in vec4 K;flat in vec2 R;uniform sampler2D p[${U}];uniform sampler2D one;out vec4 o;void main(){vec4 c=K.y<.5?${pick(0, U)}:K.y<1.5?textureLod(one,t,0.):vec4(clamp((1.-length(t))*R.y+.5,0.,1.));c*=R.x;if(K.y<1.5)c.a*=1.-R.y;o=c;}`);
     gl.useProgram(this.program); this.view = gl.getUniformLocation(this.program, 'view'); this.pass = gl.getUniformLocation(this.program, 'pass'); this.dx = this.dy = 0; this.layer = null; gl.uniform1iv(gl.getUniformLocation(this.program, 'p'), Int32Array.from({ length: U }, (_, i) => i)); gl.uniform1i(gl.getUniformLocation(this.program, 'one'), U);
     this.n = 0; this.calls = 0; this.version = this.version0 = (this.version || 0) + 1; this.buffers = this.three(); this.turn = 0;
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.bound = null; this.pages = []; this.units = Array(U).fill(null); this.next = 0; this.where.length = 1; this.empty = []; this.pixels = 0; this.bytes = 0; this.probe();
-  }
-  /** Browsers do not agree on whether a bitmap comes multiplied by its transparency; a wrong guess gives glaring rims. So one half white pixel is sent and looked at. */
-  probe() {
-    const { gl } = this, c = new OffscreenCanvas(4, 4), x = c.getContext('2d'), out = new Uint8Array(4), f = gl.createFramebuffer(); this.rims = null; for (const on of [true, false]) { x.clearRect(0, 0, 4, 4); x.fillStyle = 'rgba(255,255,255,.5)'; x.fillRect(0, 0, 4, 4); const b = c.transferToImageBitmap(); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, on); const s = this.sheet(b); b.close(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.t, 0); gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out); gl.bindFramebuffer(gl.FRAMEBUFFER, null); this.away(s); if (Math.abs(out[0] - 128) < 4) { this.rims = on; break; } } gl.deleteFramebuffer(f); if (this.rims === null && !gl.isContextLost()) console.error('bitmaps come with rims');
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.bound = null; this.pages = []; this.units = Array(U).fill(null); this.next = 0; this.where.length = 1; this.empty = []; this.pixels = 0; this.bytes = 0; /* Pictures come as pixels already multiplied by their transparency (web/painter.js). */ gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   }
   /** Three buffers in turn, so that the card may still read the last one. */
   three() { const { gl } = this; return Array.from({ length: 3 }, () => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW); for (let i = 0; i < 4; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 64, i * 16); gl.vertexAttribDivisor(i, 1); } return { v, b }; }); }
@@ -40,7 +36,7 @@ class Pen {
   /** Without places that lie in others, and without slivers. */
   static thin(l) { l = l.filter(q => q.w > 5 && q.h > 5).sort((a, b) => b.w * b.h - a.w * a.h); const out = []; for (const q of l) if (!out.some(o => q.x >= o.x && q.y >= o.y && q.x + q.w <= o.x + o.w && q.y + q.h <= o.y + o.h)) out.push(q); return out; }
   /** Puts a drawn picture (with its empty edge) into the atlas. */
-  store(source) { const { gl } = this, r = this.room(source.width, source.height); gl.activeTexture(gl.TEXTURE0 + Pen.UNITS); gl.bindTexture(gl.TEXTURE_2D, this.bound = r.p.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, gl.RGBA, gl.UNSIGNED_BYTE, source); return r; }
+  store(source) { const { gl } = this, r = this.room(source.width, source.height); gl.activeTexture(gl.TEXTURE0 + Pen.UNITS); gl.bindTexture(gl.TEXTURE_2D, this.bound = r.p.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, source.data); return r; }
   /** Gives such a place a number for `put`. `box`: [x, y, width, height] in stage units around the thing's own zero. 0 is nothing. */
   number(r, box, add = 0) { const i = this.empty.pop() ?? this.where.length, { p } = r; if ((i + 1) * 8 > this.table.length) { const t = new Float32Array(this.table.length * 2); t.set(this.table); this.table = t; } r.refs++; this.where[i] = r; this.table.set([box[0], box[1], box[2], box[3], r.x / p.w, r.y / p.h, (r.x + r.w) / p.w, (r.y + r.h) / p.h], i * 8); r.add = add ? 1 : 0; return i; }
   /** The number is no longer used; says whether its place is free now. */
@@ -50,7 +46,7 @@ class Pen {
   }
   /** A texture of its own, for screens and grounds that are shown pixel by pixel. */
   sheet(source, old = null) {
-    const { gl } = this, w = source.width, h = source.height; if (old && (old.w !== w || old.h !== h)) { this.away(old); old = null; } const s = old || { t: this.texture(w, h), w, h }; gl.activeTexture(gl.TEXTURE0 + Pen.UNITS); gl.bindTexture(gl.TEXTURE_2D, this.bound = s.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source); return s;
+    const { gl } = this, w = source.width, h = source.height; if (old && (old.w !== w || old.h !== h)) { this.away(old); old = null; } const s = old || { t: this.texture(w, h), w, h }; gl.activeTexture(gl.TEXTURE0 + Pen.UNITS); gl.bindTexture(gl.TEXTURE_2D, this.bound = s.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, source.data); return s;
   }
   away(s) { if (s) { this.gl.deleteTexture(s.t); this.bytes -= s.w * s.h * 4; if (this.bound === s.t) this.bound = null; } }
   /** A new picture. The stage lies at (left, top) with `scale` pixels a unit. */

@@ -1,14 +1,21 @@
 // Draws pictures from the player's file away from the page: as a worker, so that drawing never holds up the moving picture; without workers in the page itself, in small bites. web/brush.js gives it its work.
 'use strict';
 const Painter = {
-  async open(bytes) { this.game = Swf.open(bytes); this.stage = new Stage(this.game); this.stage.lazy = true; this.a = new OffscreenCanvas(16, 16); this.b = new OffscreenCanvas(16, 16); Stage.KEEP = 3e6; },
+  async open(bytes) { this.game = Swf.open(bytes); this.stage = new Stage(this.game); this.stage.lazy = true; this.a = new OffscreenCanvas(16, 16); Stage.KEEP = 3e6; },
   /** One job; gives the answer, whose `bitmap` is handed over. */
   async work(j) {
     /* Pictures for later: nothing waits for them. */ if (j.load) { this.stage.ready(j.load); return {}; } await this.stage.ready(...(j.ground ? this.game.part(j.id).frames[j.state.frame - 1].map(c => c.id) : [j.id]));
     return j.piece ? this.piece(j) : j.ground ? this.ground(j) : j.sheet ? this.sheet(j) : this.picture(j);
   },
-  /** Cuts w x h at x, y out of canvas `c`, with `edge` empty pixels around. */
-  cut(c, x, y, w, h, edge) { const { b } = this; b.width = w + 2 * edge; b.height = h + 2 * edge; b.getContext('2d').drawImage(c, x, y, w, h, edge, edge, w, h); return b.transferToImageBitmap(); },
+  /**
+   * Cuts w x h at x, y out of canvas `c`, with `edge` empty pixels around: plain pixels, multiplied by their transparency here. Not a bitmap: iPhones hand those to the
+   * graphics card in another way than other browsers, and see-through white came out solid (tests/web-seethrough.js).
+   */
+  cut(c, x, y, w, h, edge) {
+    const W = w + 2 * edge, H = h + 2 * edge, from = c.getContext('2d').getImageData(x - edge, y - edge, W, H).data, d = new Uint32Array(from.buffer);
+    for (let i = 0, n = d.length; i < n; i++) { const v = d[i], a = v >>> 24; if (a === 255 || !v) continue; if (!a) { d[i] = 0; continue; } const p = (v & 0xff00ff) * a + 0x800080, q = (v >>> 8 & 255) * a + 128; d[i] = (a << 24 | (p + (p >>> 8 & 0xff00ff) >>> 8 & 0xff00ff) | (q + (q >>> 8) >>> 8) << 8) >>> 0; }
+    return { width: W, height: H, data: new Uint8Array(from.buffer) };
+  },
   /** The box of what is covered, or null; with two sums over all pixels, by which equal pictures are known. */
   covered(g, w, h) {
     const d = new Uint32Array(g.getImageData(0, 0, w, h).data.buffer); let l = w, r = -1, u = h, o = -1; for (let j = 0, i = 0; j < h; j++) for (let e = 0; e < w; e++, i++) if (d[i] >>> 24) { if (e < l) l = e; if (e > r) r = e; if (j < u) u = j; if (j > o) o = j; } if (r < 0) return null;
@@ -38,9 +45,9 @@ const Painter = {
   },
   ground({ id, state, m, one, side }) { const { stage, a } = this; a.width = a.height = side; stage.draw(a.getContext('2d', { willReadFrequently: true }), id, state, m, null, one); const r = { bitmap: this.cut(a, 0, 0, side, side, 0), box: [0, 0, side, side] }; stage.forget(2e5); a.width = a.height = 16; return r; },
   /** Memory held here in pixels: glow kept, masks, pictures of the file. */
-  held() { const n = l => [...l].reduce((s, c) => s + c.width * c.height, 0), { stage } = this; return { sheets: n(stage.sheets.values()), masks: n(stage.shapes.values()) + n([...stage.spare.values()].flat()), images: n(stage.images.values()), canvas: n([this.a, this.b]) }; },
+  held() { const n = l => [...l].reduce((s, c) => s + c.width * c.height, 0), { stage } = this; return { sheets: n(stage.sheets.values()), masks: n(stage.shapes.values()) + n([...stage.spare.values()].flat()), images: n(stage.images.values()), canvas: n([this.a]) }; },
 };
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   importScripts('swf.js', 'letters.js', 'stage.js'); let last = Promise.resolve();
-  onmessage = ({ data: j }) => { last = last.then(async () => { try { if (j.bytes) { await Painter.open(j.bytes); return postMessage({ n: j.n }); } if (j.order === 'tidy') return Painter.stage.free(); if (j.order === 'held') return postMessage({ n: j.n, held: Painter.held() }); const r = await Painter.work(j); r.n = j.n; postMessage(r, r.bitmap ? [r.bitmap] : []); } catch (e) { postMessage({ n: j.n, error: String(e?.stack || e) }); } }); };
+  onmessage = ({ data: j }) => { last = last.then(async () => { try { if (j.bytes) { await Painter.open(j.bytes); return postMessage({ n: j.n }); } if (j.order === 'tidy') return Painter.stage.free(); if (j.order === 'held') return postMessage({ n: j.n, held: Painter.held() }); const r = await Painter.work(j); r.n = j.n; postMessage(r, r.bitmap ? [r.bitmap.data.buffer] : []); } catch (e) { postMessage({ n: j.n, error: String(e?.stack || e) }); } }); };
 }
