@@ -26,9 +26,9 @@ const Painter = {
     const { stage, a } = this, b = stage.bounds(id, state, m, true); if (!b || !(b[2] > b[0]) || !(b[3] > b[1])) return {}; const x = Math.floor(b[0]) - 1, y = Math.floor(b[1]) - 1, w = Math.min(2000, Math.ceil(b[2]) + 1 - x), h = Math.min(2000, Math.ceil(b[3]) + 1 - y);
     a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - x, m[5] - y], tint, one); const k = this.covered(g, w, h); return k ? { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 1), box: [x + k.x - 1, y + k.y - 1, k.w + 2, k.h + 2], sum: k.sum } : {};
   },
-  /** A part of the screen at exactly its pixels. `free`: it moves, so it is drawn around its own zero, wherever that lies. */
-  sheet({ id, state, m, tint, one, side, free }) {
-    const { stage, a } = this; let b = stage.bounds(id, state, m, true); if (b) { b = b.map((v, i) => i < 2 ? Math.floor(v) - 1 : Math.ceil(v) + 1); if (!free) b = [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(side, b[2]), Math.min(side, b[3])]; } if (!b || b[2] <= b[0] || b[3] <= b[1]) return {};
+  /** A part of the screen at exactly its pixels. `see`: only what lies in this box of pixels [left, top, right, bottom], else all of it. */
+  sheet({ id, state, m, tint, one, see }) {
+    const { stage, a } = this; let b = stage.bounds(id, state, m, true); if (b) { b = b.map((v, i) => i < 2 ? Math.floor(v) - 1 : Math.ceil(v) + 1); if (see) b = [Math.max(see[0], b[0]), Math.max(see[1], b[1]), Math.min(see[2], b[2]), Math.min(see[3], b[3])]; } if (!b || b[2] <= b[0] || b[3] <= b[1]) return {};
     const w = b[2] - b[0], h = b[3] - b[1]; a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.cull = [0, 0, w, h]; try { stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - b[0], m[5] - b[1]], tint, one); } finally { stage.cull = null; }
     const big = w * h > 3e5, k = big ? this.covered(g, w, h) : { x: 0, y: 0, w, h }; return k ? { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 0), box: [b[0] + k.x, b[1] + k.y, k.w, k.h] } : {};
   },

@@ -15,7 +15,7 @@ class Menu {
 
   // ---- screens ----
   /** The original's long opening is left out: its last picture stands at once. The window for the game mode lies behind the tracks; its rim looks out. */
-  title() { const s = this.screen, m = s.at('spinintro'); s.show('mainmenu'); s.show('chooseDiffBox'); m.hide = false; m.halt('end'); const b = m.at('resumegamebtn'); this.canResume = !!this.stored(); b.alpha = this.canResume ? 1 : .5; }
+  title() { const s = this.screen, m = s.at('spinintro'); this.tab('normaltab'); s.show('mainmenu'); s.show('chooseDiffBox'); m.hide = false; m.halt('end'); const b = m.at('resumegamebtn'); this.canResume = !!this.stored(); b.alpha = this.canResume ? 1 : .5; }
   /** The game that Resume Game goes on with: the one that was running when the page was left, else the saved one. */
   stored() { const l = this.save.left, g = this.data.savedGame; return l?.[0] >= 1 ? l : g?.[0] >= 1 ? g : null; }
   tab(name) { for (const t of ['normaltab', 'premiumtab', 'extrastab', 'challengetab']) this.screen.show('mainmenu.' + t, t === name); }
@@ -86,14 +86,15 @@ class Menu {
   up(n) { const m = this.screen.at(n); return !m.hide && !((n === 'areyousure' || n === 'collectUnlockBox') && m.frame === 1); }
   /** The button under a point, 'wall' where a window keeps the touch from what is below, or null: not ours. */
   hit(x, y) {
-    const s = this.screen, inside = b => b && x >= b[0] && x < b[2] && y >= b[1] && y < b[3]; /* The window of a new tower slides in: its button already counts where it is going to stand. */ if (this.up('collectUnlockBox') && !this.play.hold && !this.up('spinintro')) x -= this.coming();
-    for (const n of Menu.PARTS) { if (!this.up(n)) continue; const l = this.names[n]; for (let i = l.length - 1; i >= 0; i--) if (inside(s.place(n + '.' + l[i]))) return n + '.' + l[i]; const by = this.beside(n, x, y); if (n === 'alertbox') { if (by || inside(s.place(n))) return by || 'wall'; continue; } if (n === 'mainmenu' && this.played && !inside(s.place(n)) && (inside(s.place('output.sndbtn')) || inside(s.place('output.musbtn')))) return null; return by || 'wall'; }
+    const s = this.screen, inside = b => b && x >= b[0] && x < b[2] && y >= b[1] && y < b[3]; 
+    for (const n of Menu.PARTS) {
+      if (!this.up(n)) continue; const l = this.names[n]; if (n === 'collectUnlockBox' && this.play.hold) return 'wall'; /* A window that slides in: its buttons count where they are and where they are going to stand. */ const far = s.drift(n), at = x; for (let i = l.length - 1; i >= 0; i--) { const b = s.spot(n + '.' + l[i]); x = at; if (inside(b)) return n + '.' + l[i]; x = at - far; if (far && inside(b)) return n + '.' + l[i]; } x = at;
+      const by = this.beside(n, x, y); if (n === 'alertbox') { if (by || inside(s.spot(n))) return by || 'wall'; continue; } if (n === 'mainmenu' && !s.pieces && this.played && !inside(s.place(n)) && (inside(s.place('output.sndbtn')) || inside(s.place('output.musbtn')))) return null; return by || 'wall';
+    }
     return null;
   }
-  /** How far the window of a new tower still has to go. */
-  coming() { const m = this.screen.at('collectUnlockBox'), l = this.app.game.part(m.id).frames, at = f => l[f - 1].find(c => c.name === 'inner')?.m[4] / 20; return at(l.length) - at(m.frame) || 0; }
   /** A tap that just misses counts for the nearest button of the window. */
-  beside(part, x, y) { let best = null, least = Menu.NEAR; for (const b of this.names[part]) { const n = part + '.' + b, p = this.screen.place(n); if (!p) continue; const d = Math.hypot(Math.max(p[0] - x, 0, x - p[2]), Math.max(p[1] - y, 0, y - p[3])); if (d < least) { least = d; best = n; } } return best; }
+  beside(part, x, y) { let best = null, least = Menu.NEAR; for (const b of this.names[part]) { const n = part + '.' + b, p = this.screen.spot(n); if (!p) continue; const d = Math.hypot(Math.max(p[0] - x, 0, x - p[2]), Math.max(p[1] - y, 0, y - p[3])); if (d < least) { least = d; best = n; } } return best; }
   /** Fingers whose lift was never reported are forgotten, and their buttons go back. */
   forget() { for (const n of new Set(this.fingers.values())) this.light(n, false); this.fingers.clear(); }
   /** Listens before the play screen does. */
