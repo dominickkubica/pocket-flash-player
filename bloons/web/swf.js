@@ -64,7 +64,7 @@ const Swf = (() => {
     const count = () => { const n = r.byte(); return n === 255 && v > 1 ? r.word() : n; };
     const fill = () => {
       const k = r.byte(); if (k === 0) return { colour: r.colour(alpha) };
-      if (k === 16 || k === 18 || k === 19) { const m = r.matrix(), h = r.byte(), n = h & 15, stops = []; if (h >> 4) odd.add('gradient spread ' + (h >> 6) + ' mix ' + (h >> 4 & 3)); for (let i = 0; i < n; i++) stops.push([r.byte() / 255, r.colour(alpha)]); const focus = k === 19 ? (r.word() << 16 >> 16) / 256 : 0; return { gradient: k === 16 ? 'linear' : 'radial', m, stops, focus }; }
+      if (k === 16 || k === 18 || k === 19) { const m = r.matrix(), h = r.byte(), n = h & 15, stops = []; if (h >> 4) odd.add('gradient spread ' + (h >> 6) + ' mix ' + (h >> 4 & 3)); for (let i = 0; i < n; i++) stops.push([r.byte() / 255, r.colour(alpha)]); /* Several colours at the very end: Flash goes on with the first of them, a canvas with the last. */ while (stops.length > 1 && stops.at(-2)[0] === 1) stops.pop(); const focus = k === 19 ? (r.word() << 16 >> 16) / 256 : 0; return { gradient: k === 16 ? 'linear' : 'radial', m, stops, focus }; }
       if (k >= 64 && k <= 67) return { bitmap: r.word(), m: r.matrix(), repeat: !(k & 1), smooth: k < 66 };
       throw Error('fill type ' + k);
     };

@@ -3,7 +3,10 @@
 const Painter = {
   async open(bytes) { this.game = Swf.open(bytes); this.stage = new Stage(this.game); this.stage.lazy = true; this.a = new OffscreenCanvas(16, 16); this.b = new OffscreenCanvas(16, 16); Stage.KEEP = 3e6; },
   /** One job; gives the answer, whose `bitmap` is handed over. */
-  async work(j) { await this.stage.ready(...(j.ground ? this.game.part(j.id).frames[j.state.frame - 1].map(c => c.id) : [j.id])); return j.piece ? this.piece(j) : j.ground ? this.ground(j) : j.sheet ? this.sheet(j) : this.picture(j); },
+  async work(j) {
+    /* Pictures for later: nothing waits for them. */ if (j.load) { this.stage.ready(j.load); return {}; } await this.stage.ready(...(j.ground ? this.game.part(j.id).frames[j.state.frame - 1].map(c => c.id) : [j.id]));
+    return j.piece ? this.piece(j) : j.ground ? this.ground(j) : j.sheet ? this.sheet(j) : this.picture(j);
+  },
   /** Cuts w x h at x, y out of canvas `c`, with `edge` empty pixels around. */
   cut(c, x, y, w, h, edge) { const { b } = this; b.width = w + 2 * edge; b.height = h + 2 * edge; b.getContext('2d').drawImage(c, x, y, w, h, edge, edge, w, h); return b.transferToImageBitmap(); },
   /** The box of what is covered, or null; with two sums over all pixels, by which equal pictures are known. */

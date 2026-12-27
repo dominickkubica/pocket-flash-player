@@ -59,7 +59,7 @@ class Pieces {
   /** Is it still the right one for this? */
   suits(view, W, H, dpr) { return this.view === view && this.W === W && this.H === H; }
   lost() { for (const o of this.all) o.sheet = o.box = o.look = null; }
-  away(pen) { for (const o of this.all) { pen.away(o.sheet); o.sheet = o.box = o.look = null; o.hidden = true; } }
+  away(pen) { this.ahead = false; for (const o of this.all) { pen.away(o.sheet); o.sheet = o.box = o.look = null; o.hidden = true; } }
 }
 /** How far above the finger a tower in hand stands, in points of the layout; it rises there in RISE ms once the finger has moved by SLIP points or stayed for REST ms. */
 Object.assign(Pieces, { LIFT: 55, SLIP: 7, REST: 280, RISE: 150 });

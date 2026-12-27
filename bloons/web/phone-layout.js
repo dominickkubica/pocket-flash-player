@@ -21,9 +21,11 @@ const PhoneLayout = (() => {
   /** The game's messages. */
   const words = (x, y, k, wrap) => ({ when: 'none', part: 'output', only: ['output_txt'], from: [8, 548, 8 + wrap, 860], to: [x, y], k, wrap }), cancel = (x, y, k) => ({ when: 'hand', part: 'output', only: ['cancelbuybtn'], from: [512, 543.6, 637, 614.8], to: [x, y], k });
   /** The original's blue bar with its light rim; its dark lower line with round, difficulty, RBE, rank and sound is one piece, as there. Only the blue above that line is stretched. */
-  const panel = (x, y, h, when) => ({ id: BAR, box: [x - 1, y, 442, h], keep: [20, 16, 20, 30], k: .6875, when }), line = (x, y, when) => ({ part: 'output', only: ['#15', 'roundnum_txt', 'diff_txt', '#7', 'rbe_txt', 'myrank_mc', 'myrank_txt', 'xpbar', 'xpneeded_txt', 'sndbtn', 'musbtn'], from: [0, 612, 640, 640.4], to: [x, y], k: .6875, when });
+  const panel = (x, y, h, when) => ({ id: BAR, box: [x - 1, y, 442, h], keep: [20, 16, 20, 30], k: .6875, when }), line = (x, y, when) => ({ part: 'output', only: ['#15', 'roundnum_txt', 'diff_txt', '#7', 'rbe_txt', 'myrank_mc', 'myrank_txt', 'xpbar', 'xpneeded_txt'], from: [0, 612, 640, 640.4], to: [x, y], k: .6875, when });
+  /** The signs for music and sound, with their middles at x and x2: large enough and far enough apart for a finger. */
+  const signs = (x, x2, y, k, when) => [{ part: 'output', only: ['musbtn'], from: [595, 620, 616, 640.4], to: [x - 12 * k, y - 10.8 * k], k, when }, { part: 'output', only: ['sndbtn'], from: [616, 620, 637, 640.4], to: [x2 - 9.7 * k, y - 10.8 * k], k, when }];
   /** The same bar narrower, with the empty stretch of its line left out. */
-  const small = (x, y, w, h, k, when) => ({ id: BAR, box: [x - 1, y, w + 2, h], keep: [204, 16, 20, 30], k, when }), of = (only, l, r) => (x, bottom, k, when) => ({ part: 'output', only, from: [l, 612, r, 640.4], to: [x, bottom - .5 - 28.4 * k], k, when }), left = of(['#15', 'roundnum_txt', 'diff_txt'], 0, 197), middle = of(['#7', 'rbe_txt', 'myrank_mc', 'myrank_txt'], 203, 461), right = of(['sndbtn', 'musbtn'], 597, 640);
+  const small = (x, y, w, h, k, when) => ({ id: BAR, box: [x - 1, y, w + 2, h], keep: [204, 16, 20, 30], k, when }), of = (only, l, r) => (x, bottom, k, when) => ({ part: 'output', only, from: [l, 612, r, 640.4], to: [x, bottom - .5 - 28.4 * k], k, when }), left = of(['#15', 'roundnum_txt', 'diff_txt'], 0, 197), middle = of(['#7', 'rbe_txt'], 203, 300), rank = of(['myrank_mc', 'myrank_txt'], 325, 461);
   /** The card behind a chosen tower's name, target and price. */
   const card = (x, y, w, h) => ({ id: CARD, box: [x, y, w, h], keep: [12, 12, 12, 12], k: 1, when: 'tower' });
   /** Money and lives in their own box. */
@@ -41,14 +43,21 @@ const PhoneLayout = (() => {
   /** For each track, 1 to 16: a piece of its own ground [left, top, right, bottom] in stage units without any road or water. Turned over at its edges and darkened (SHADE: exactly half as bright, as measured behind the original's tower buttons) it fills everything around the field. */
   const GROUND = [[532, 2, 638, 638], [516, 2, 638, 638], [10, 410, 140, 638], [2, 550, 638, 622], [532, 2, 638, 284], [535, 2, 638, 330], [562, 2, 638, 638], [522, 2, 638, 638], [530, 2, 638, 430], [320, 485, 638, 638], [590, 2, 638, 638], [545, 2, 638, 638], [215, 525, 638, 638], [525, 2, 638, 360], [545, 2, 638, 638], [545, 2, 638, 300]], SHADE = .5;
 
+  /** A view for a screen of another shape than an iPhone without a button at the bottom (small phones, Safari with its bars): `w`, `h` in points, `free`: the edges the phone keeps for itself [top, right, bottom, left]. The space the view keeps for clock, home bar and round corners is used; only then does everything get smaller. */
+  const made = new Map(), fit = (view, w, h, free = [0, 0, 0, 0]) => {
+    const up = view.size[1] > view.size[0]; if (Math.abs((up ? h / w : w / h) - 2.18) <= .03) return view; const key = [up, w, h, ...free].join(); if (made.has(key)) return made.get(key); const [t, r, b, l] = free;
+    const z = up ? Math.min(w / 440, (h - t - b) / 858) : Math.min(h / 440, (w - l - r - 8) / 832), gap = up ? 0 : Math.max(0, (w - l - r - 832 * z) / 3), X = up ? (w - 440 * z) / 2 : l + gap - 62 * z, Y = up ? t + Math.max(0, h - t - b - 858 * z) / 2 - 62 * z : (h - 440 * z) / 2, x = v => X + v * z + (!up && v > 505 ? gap : 0), y = v => Y + v * z, k = q => Array.isArray(q) ? q.map(v => v * z) : q * z;
+    const o = { size: [w, h], base: view, field: [x(view.field[0]), y(view.field[1]), view.field[2] * z], back: view.back.map(q => ({ ...q, box: [x(q.box[0]), y(q.box[1]), q.box[2] * z, q.box[3] * z], k: (q.k || 1) * z })), pieces: view.pieces.map(q => ({ ...q, to: [x(q.to[0]), y(q.to[1])], k: k(q.k) })) }; if (made.size > 20) made.clear(); made.set(key, o); return o;
+  };
+
   return {
-    GROUND, SHADE,
+    GROUND, SHADE, fit,
     /** Points kept free of anything to tap: clock 62, home bar 34, round corners of 62. */
     BAR,
     /** The original's screen put upright: towers, End, Save and Start on the darkened ground, blue only the box of money and lives and the bar of messages. A chosen tower's panel takes the place of grid and bar; the tower in hand is described on the bar. */
     uprightA: {
       size: [440, 956], field: [0, 62, 440 / 540], back: [panel(0, 667, 138, ONCE), card(5, 509, 430, 128)],
-      pieces: [...shop(5, 508, 1.41, 6, .5, ONCE), line(0, 785, ONCE), ...usual(words(14, 676, 1.12, 368)), ...sandbox(words(14, 738, 1, 410)), ...bloons(8, 673, 1.5, TWO, 'none'), ...bloons(8, 808, .8, [0, 529], ['tower', 'hand']),
+      pieces: [...shop(5, 508, 1.41, 6, .5, ONCE), line(0, 785, ONCE), ...signs(372, 418, 798, 1.25, ONCE), ...usual(words(14, 676, 1.12, 368)), ...sandbox(words(14, 738, 1, 410)), ...bloons(8, 673, 1.5, TWO, 'none'), ...bloons(8, 808, .8, [0, 529], ['tower', 'hand']),
         name(14, 515, 1.45), grade(246, 515, 1.45), close(332, 513, 1.2), aim(16, 550, 2.1), pops(16, 586, 1.35), sell(240, 590, 1.85), had(5, 647, .69), next(149, 647, 1.32),
         what(14, 671, 1.2), cost(318, 673, 1.1), about(12, 696, .94, 312), cancel(312, 704, .97),
         end(5, 828, .92), save(5, 874, .92), purse(130, 828, 1.12), ...start(283, 827, 1.48)],
@@ -56,7 +65,7 @@ const PhoneLayout = (() => {
     /** Sideways, field at the left, everything in one block at the right, which stays in place whichever way the phone is turned. The same order as upright: towers, bar, and at the bottom End and Save, money and lives, Start. */
     sideB: {
       size: [956, 440], field: [62, 0, 440 / 540], back: [small(510, 151, 384, 150, .76, ONCE), card(510, 8, 384, 144)],
-      pieces: [...shop(510, 8, 1.256, 6, .5, ONCE), left(510, 301, .76, ONCE), middle(664, 301, .76, ONCE), right(861, 301, .76, ONCE), ...bar(662, 275, 226, .69, ONCE),
+      pieces: [...shop(510, 8, 1.256, 6, .5, ONCE), left(510, 301, .76, ONCE), middle(664, 301, .76, ONCE), rank(733, 301, .76, ONCE), ...signs(848, 882, 293.3, 1.15, ONCE), ...bar(662, 275, 226, .69, ONCE),
         ...usual(words(522, 158, 1.1, 326)), ...sandbox(words(520, 219, .95, 385)), ...bloons(514, 157, 1.33, TWO, 'none'), ...bloons(512, 302, .72, [0, 529], ['tower', 'hand']),
         name(520, 14, 1.35), grade(733, 14, 1.35), close(799, 13, 1.1), aim(518, 50, 1.9), pops(520, 90, 1.4), sell(680, 96, 2), had(510, 162, .69), next(655, 162, 1.1),
         what(522, 155, 1.15), cost(786, 157, 1), about(520, 179, .95, 268), cancel(780, 185, .88),

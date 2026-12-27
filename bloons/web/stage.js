@@ -9,12 +9,12 @@ class Stage {
   }
   /** Loads the pictures used by clip `id` and all inside it. */
   async ready(...ids) {
-    if (ids.every(id => this.loaded?.has(id))) return; const seen = this.loaded ||= new Set(), wanted = new Set(), go = id => { if (seen.has(id) || !this.game.tag(id)) return; seen.add(id); const p = this.game.part(id); if (!p || p.morph) return; if (p.layers) { for (const { fill } of p.layers) if (fill?.bitmap !== undefined && fill.bitmap !== 65535 && !this.images.has(fill.bitmap)) wanted.add(fill.bitmap); } else for (const f of p.frames) for (const c of f) go(c.id); };
-    ids.forEach(go); await Promise.all([...wanted].map(async id => this.images.set(id, await this.game.bitmap(id))));
+    const all = this.loaded ||= new Map(); await Promise.all(ids.map(id => { if (!all.has(id)) { const seen = new Set(), wanted = new Set(), go = id => { if (seen.has(id) || !this.game.tag(id)) return; seen.add(id); const p = this.game.part(id); if (!p || p.morph) return; if (p.layers) { for (const { fill } of p.layers) if (fill?.bitmap !== undefined && fill.bitmap !== 65535) wanted.add(fill.bitmap); } else for (const f of p.frames) for (const c of f) go(c.id); }; go(id); all.set(id, Promise.all([...wanted].map(n => this.fetch(n)))); } return all.get(id); }));
   }
-
+  /** One picture; asked for twice at the same time it is read once. */
+  fetch(n) { const { images } = this, on = this.coming ||= new Map(); if (images.has(n)) return null; if (!on.has(n)) on.set(n, this.game.bitmap(n).then(im => { images.set(n, im); on.delete(n); })); return on.get(n); }
   /** Lets go of large pictures (more pixels than `most`); they are read again when needed. */
-  forget(most) { for (const [id, im] of this.images) if (im && im.width * im.height > most) { im.close?.(); this.images.delete(id); this.game.forget(id); this.loaded = new Set(); } }
+  forget(most) { for (const [id, im] of this.images) if (im && im.width * im.height > most) { im.close?.(); this.images.delete(id); this.game.forget(id); this.loaded = new Map(); } }
 
   // ---- letters ----
   font(id) {

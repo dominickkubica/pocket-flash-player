@@ -33,7 +33,9 @@ const { W, H, side } = Main.size(c), scale = side / 640; c.width = W; c.height =
     if (now - a.turned > 400) { a.turned = 0; if (Math.abs(a.scale / a.play.scale - 1) > .004) a.play.resize(a.scale); }
   },
   /** The arrangement for the way the phone is held; without an entry the original's. */
-  layout() { const a = app, { canvas: c } = a.pen, up = c.height > c.width, v = Main.VIEWS, l = v && PhoneLayout; a.play.layout(v ? l[up ? v.upright : v.side] : null, c.width, c.height, a.dpr, v ? l[up ? v.side : v.upright] : null); },
+  layout() { const a = app, { canvas: c } = a.pen, up = c.height > c.width, v = Main.VIEWS, l = v && PhoneLayout, w = c.width / a.dpr, h = c.height / a.dpr, [t, r, b, e] = v ? Main.free() : [], far = Math.max(t, r, e); a.play.layout(v ? l.fit(l[up ? v.upright : v.side], w, h, [t, r, b, e]) : null, c.width, c.height, a.dpr, v ? l.fit(l[up ? v.side : v.upright], h, w, up ? [0, far, 0, far] : [far, 0, b, 0]) : null); },
+  /** The edges the phone keeps for itself, in points: top, right, bottom, left. */
+  free() { let d = document.getElementById('free'); if (!d) { d = document.createElement('div'); d.id = 'free'; d.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)'; document.body.append(d); } const s = getComputedStyle(d); return ['Top', 'Right', 'Bottom', 'Left'].map(n => parseFloat(s['padding' + n]) || 0); },
   /** Without `?original` in the address (and outside the tests) the game uses the whole phone. */
   VIEWS: window.TEST || /[?&]original/.test(location.search) ? null : { upright: 'uprightA', side: 'sideB' },
   /** Something the player must know, over the game until it is tapped. */
@@ -42,7 +44,7 @@ const { W, H, side } = Main.size(c), scale = side / 640; c.width = W; c.height =
     requestAnimationFrame(Main.frame); const a = app; if (a.held) return; if (a.turned) Main.fit(now); const beat = 1000 / (a.play.on && a.rules.hud(Rules.FAST) ? 70 : 35), d = now - (a.last || now); a.last = now; a.step += Math.min(d, 100); while (a.step >= beat) { a.step -= beat; a.play.step(); a.menu?.step?.(); } a.play.draw(a.left, a.top, a.scale, a.step / beat, a.over); a.pictures++; Main.tidy(now);
   },
   /** Now and then, while no round runs, what is no longer needed is given back. */
-  tidy(now) { const a = app; if (now < (a.tidied || 0) + 5000 || a.play.hold || a.play.on && a.rules.hud(Rules.RUNNING)) return; a.tidied = now; if (a.play.on) { a.art.tidy(); a.play.screen.tidy(); a.play.ahead(); a.brush.tidy(); } },
+  tidy(now) { const a = app; if (now < (a.tidied || 0) + 5000 || a.play.hold || a.play.on && a.rules.hud(Rules.RUNNING)) return; a.tidied = now; if (a.play.on) { a.art.tidy(); a.play.screen.tidy(); a.play.ahead(); if (a.play.screen.at('areyousure').frame === 1) a.brush.tidy(); } },
   async start() {
     const ask = document.getElementById('ask'), had = await Store.file('game').catch(() => null); if (had) return Main.begin(had); ask.style.display = 'grid';
     document.getElementById('file').onchange = async e => { const f = e.target.files[0]; if (!f) return; const b = await f.arrayBuffer(); try { await Main.begin(b); ask.style.display = 'none'; Store.keep('game', b).catch(() => Main.tell('The game file could not be kept, perhaps because the phone is full. The game runs now, but the file must be chosen again next time.')); } catch (x) { ask.firstElementChild.firstChild.textContent = /missing/.test(x.message) ? 'The rules (web/sim.wasm) are missing' : 'This is not the game file. Choose another'; throw x; } };
