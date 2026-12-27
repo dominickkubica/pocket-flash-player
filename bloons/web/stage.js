@@ -6,6 +6,8 @@ class Stage {
   constructor(game) {
     this.game = game; this.b = game.bytes; this.fonts = new Map(); this.texts = new Map(); this.kinds = new Map(); this.images = new Map(); this.paths = new WeakMap(); this.boxes = new Map(); this.sheets = new Map(); this.shapes = new Map(); this.spare = new Map(); this.kept = 0;
     for (const t of Swf.tags(this.b)) { if ([11, 33, 37].includes(t.c)) this.kinds.set(Swf.u16(this.b, t.p), t); else if (t.c === 48 || t.c === 75) this.fonts.set(Swf.u16(this.b, t.p), t); }
+    // The blimp is one half, laid twice, the second mirrored. Its white and the blue stripe on it end at the very middle, so white shone through there: the blue reaches a little (about half a pixel) over it.
+    if (!game.mended) { game.mended = true; const half = game.part(731); for (const l of half?.layers || []) if (l.fill?.colour?.[0] === 22) for (const run of l.path) for (const e of run) for (let i = 0; i < e.length; i += 2) if (Math.abs(e[i] - 360) < 1) e[i] += 2.7; }
   }
   /** Loads the pictures used by clip `id` and all inside it. */
   async ready(...ids) {

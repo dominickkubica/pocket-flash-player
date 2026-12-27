@@ -38,7 +38,8 @@ class Menu {
   /** The two towers that came later are shown to everybody once. */
   started() { const u = this.data.towerUnlocks; for (const [n, l] of [[-1, 'dartlingtower'], [-2, 'spikefactory']]) if (!u[n]) { u[n] = 1; this.unlock(l); } this.save.write(); }
   /** End Game, and yes. */
-  quit() { this.finish(); this.play.say('Round 0 passed. 99 money awarded. \n'); this.title(); }
+  /** As in the original, Save Game stands behind the menus after End Game: only as a picture, there is nothing to save. */
+  quit() { const r = this.rules, plain = r.hud(Rules.MODE) === 0 && !r.hud(20); this.finish(); this.play.say('Round 0 passed. 99 money awarded. \n'); this.title(); if (plain) { this.screen.show('savegame_btn'); this.play.shown.save = null; } }
   /** No game any more; what it brought is kept. */
   finish() { if (this.play.on) this.play.close(); this.rules.read(); for (let i = 0, o = this.rules.eventsAt; i < this.rules.nEvents; i++, o += 4) if (this.rules.f[o] === 3) this.event(3, this.rules.f[o + 1], this.rules.f[o + 2]); this.earned(); this.calm = null; this.save.keepLeft(null); this.save.write(); this.idle(); this.switches(); }
   earned() { const xp = this.rules.hud(Rules.XP), rank = this.rules.hud(Rules.RANK); if (xp >= this.data.experience) this.data.experience = xp; if (rank >= this.data.userRank) this.data.userRank = rank; }

@@ -94,6 +94,8 @@ const Swf = (() => {
 
 
   /** A shape that turns into another: gives the shape for a ratio from 0 to 65535. */
+  /** A line that goes around twice (the rings of the beacon) is laid twice in the original, so half clear it is less clear there. */
+  const twice = l => { if (!l.line) return [l]; const again = [], path = l.path.map(p => { const n = p.length - 1 >> 1; if (n < 2 || p.length !== 2 * n + 1) return p; for (let i = 1; i <= n; i++) if (p[i].length !== p[i + n].length || p[i].some((v, j) => Math.abs(v - p[i + n][j]) > 1)) return p; if (Math.hypot(p[n].at(-2) - p[0][0], p[n].at(-1) - p[0][1]) > 1) return p; const half = p.slice(0, n + 1); again.push(half); return half; }); return again.length ? [{ line: l.line, path }, { line: l.line, path: again }] : [l]; };
   function morph(b, t) {
     const v = t.c === 84 ? 2 : 1, r = new Bits(b, t.p + 2), b0 = r.rect(), b1 = r.rect(); if (v === 2) { r.rect(); r.rect(); r.byte(); }
     const after = r.word() + r.word() * 65536 + r.p, count = () => { const n = r.byte(); return n === 255 ? r.word() : n; }, two = f => [f(), f()];
@@ -116,7 +118,7 @@ const Swf = (() => {
     return { morph: true, bounds: b0.map((w, i) => Math.min(w, b1[i])).map((w, i) => (i % 2 ? Math.max(b0[i], b1[i]) : w) / 20), at(ratio) {
       if (made.has(ratio)) return made.get(ratio); const k = ratio / 65535, mid = e => e.c || [(e.a[0] + e.z[0]) / 2, (e.a[1] + e.z[1]) / 2], style = f => f && (f.colour ? { colour: list(...f.colour, k) } : f.gradient ? { gradient: f.gradient, m: list(...f.m, k), stops: f.stops.map(([p, q]) => [mix(p[0], q[0], k), list(p[1], q[1], k)]), focus: mix(...f.focus, k) } : { ...f, m: list(...f.m, k) });
       const edges = one.slice(0, n).map((e, i) => { const o = other[i]; return { a: list(e.a, o.a, k), z: list(e.z, o.z, k), c: e.c || o.c ? list(mid(e), mid(o), k) : null, f0: e.f0, f1: e.f1, l: e.l }; });
-      const o = { bounds: list(b0, b1, k).map(q => q / 20), layers: build(edges, fills.map(style), lines.map(l => ({ width: mix(...l.width, k), cap: l.cap, join: l.join, ...style(l.colour ? { colour: l.colour } : null), ...(l.fill ? { fill: style(l.fill) } : {}) }))) }; made.set(ratio, o); return o;
+      const o = { bounds: list(b0, b1, k).map(q => q / 20), layers: build(edges, fills.map(style), lines.map(l => ({ width: mix(...l.width, k), cap: l.cap, join: l.join, ...style(l.colour ? { colour: l.colour } : null), ...(l.fill ? { fill: style(l.fill) } : {}) }))).flatMap(twice) }; made.set(ratio, o); return o;
     } };
   }
   /** Button: its pictures {states: 1 up, 2 over, 4 down, 8 hit; depth, id, m, colours}, and as a clip of four frames up, over, down, hit. */

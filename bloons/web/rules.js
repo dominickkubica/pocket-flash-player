@@ -20,4 +20,4 @@ class Rules {
   name(number) { const p = this.x.tower_name(number), l = this.x.tower_name_len(number); return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, p, l)); }
 }
 /** Numbers of the hud. */
-Object.assign(Rules, { MONEY: 0, LIVES: 1, ROUND: 2, LAST: 3, RUNNING: 4, CAN_START: 5, CAN_SAVE: 6, FAST: 7, XP: 8, RANK: 9, NEED: 10, RBE: 11, TOOL: 12, FITS: 13, CHOSEN: 14, STORM_READY: 15, STORM: 16, COOL: 17, STORM_PRICE: 18, MODE: 19, DIFF: 21, STEPS: 24, AIMING: 25 });
+Object.assign(Rules, { MONEY: 0, LIVES: 1, ROUND: 2, LAST: 3, RUNNING: 4, CAN_START: 5, CAN_SAVE: 6, FAST: 7, XP: 8, RANK: 9, NEED: 10, RBE: 11, TOOL: 12, FITS: 13, CHOSEN: 14, STORM_READY: 15, STORM: 16, COOL: 17, STORM_PRICE: 18, MODE: 19, DIFF: 21, STEPS: 24, AIMING: 25, HAS_STORM: 28 });

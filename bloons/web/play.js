@@ -32,7 +32,7 @@ class Play {
     this.when('locks', money * 100 + rank, () => { for (const [b, i] of this.tools) { const m = s.at(b), f = x.tool_state(i) ? 2 : 1; if (m.frame !== f) m.halt(f); } if (this.over && this.tools.has(this.over)) this.info(this.tools.get(this.over)); });
     const tool = h(Rules.TOOL); this.when('tool', tool, v => { s.show('output.cancelbuybtn', v >= 0); if (s.pieces) { this.over = null; if (v >= 0) this.info(v); else s.show('towerinfo', false); } if (v >= 0) { const m = s.at('towerplace'); m.halt(Names.TOOLS[v][0]); this.moveTool(); } else s.show('towerplace', false); });
     if (tool >= 0) { const c = s.at('towerplace.radiusmc'), f = h(Rules.FITS) ? 1 : 2; if (c.frame !== f) c.halt(f); }
-    const aim = s.part('mortaraim_mc'); aim.movie.hide = !h(Rules.AIMING) || !!s.pieces && !this.onField(); aim.x = this.fingerX; aim.y = this.fingerY; this.panel(h(Rules.CHOSEN), money);
+    const aim = s.part('mortaraim_mc'); aim.movie.hide = !h(Rules.AIMING) || !!s.pieces && !this.onField(); aim.x = this.fingerX; aim.y = this.fingerY; const chosen = h(Rules.CHOSEN), o = chosen < 0 ? -1 : this.find(chosen); s.base = this.base; s.raise(!!h(Rules.HAS_STORM) || h(Rules.STORM) > 1 || o >= 0 && r.f[o + 1] === 7 && r.f[o + 5] > 2); this.panel(chosen, money);
   }
   /** Is the finger, or where it was last, over the field? */
   onField() { const { fingerX: x, fingerY: y } = this; return !this.piece && x > -40 && x < 580 && y > -40 && y < 580; }
