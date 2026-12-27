@@ -16,7 +16,7 @@ class Rules {
   track(game, n) { const t = Tracks.track(game, n), { x } = this; x.track_clear(); for (const p of t.paths) { this.fill(p.nodes.flat()); x.track_path(p.nodes.length, p.verified ? 1 : 0); } this.fill(t.hits.flatMap(h => [h.water ? 1 : 0, h.border ? 1 : 0, ...h.box])); x.track_hits(t.hits.length); }
   /** Reads what there is to draw; once per picture. */
   read() { const { x } = this; x.draw(); this.bloons = x.out_bloons() / 4; this.bullets = x.out_bullets() / 4; this.towers = x.out_towers() / 4; this.hudAt = x.out_hud() / 8; this.eventsAt = x.out_events() / 4; this.nBloons = x.bloon_count(); this.nBullets = x.bullet_count(); this.nTowers = x.tower_count(); this.nEvents = x.event_count(); this.look(); }
-  hud(i) { return this.d[this.hudAt + i]; }
+  hud(i) { const v = this.d[this.hudAt + i]; if (v !== undefined) return v; /* The rules have just taken more memory. */ this.look(); return this.d[this.hudAt + i]; }
   name(number) { const p = this.x.tower_name(number), l = this.x.tower_name_len(number); return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, p, l)); }
 }
 /** Numbers of the hud. */
