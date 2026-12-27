@@ -78,7 +78,7 @@ class Art {
   /** The same a frame at a time, so that it can be spread over several pictures; it counts once it is whole. */
   *reeling(name) {
     let o; const id = this.game.id(name); if (id === undefined) throw Error('no clip ' + name); const n = this.game.part(id).frames.length, m = new Movie(this.game, id), length = Math.max(n, Art.BY_AGE[name] || 1), node = Art.SOFT.has(name) ? this.soft : this.root; o = [{ p: [], m: new Float32Array(0) }];
-    for (let f = 1; f <= length; f++) { if (f > 1) { m.playing = true; m.advance(); m.playing = false; for (const d in m.kids) m.kids[d].settle(); for (const [what, , child] of m.acts?.[f] || []) if (!child && (what === 'show' || what === 'hide')) m.hide = what === 'hide'; } o.push(this.record(() => { if (Art.ADDED.has(name)) { if (!m.hide) this.lay(this.whole(node, id, m, 'r' + m.look(), 1), 0, 0, 1, 0, 0, 1, 1); } else this.draw(m, 0, 0, 1, 0, 0, 1, 1, node); })); if (f < length) yield o; }
+    for (let f = 1; f <= length; f++) { if (f > 1) { m.playing = true; m.advance(); m.playing = false; for (const d in m.kids) m.kids[d].settle(); for (const [what, , child] of m.acts?.[f] || []) if (!child && (what === 'show' || what === 'hide')) m.hide = what === 'hide'; } o.push(this.record(() => { if (Art.ONE.has(name)) { if (!m.hide) this.lay(this.whole(node, id, m, 'r' + m.look()), 0, 0, 1, 0, 0, 1, 1); } else this.draw(m, 0, 0, 1, 0, 0, 1, 1, node); })); if (f < length) yield o; }
     if (!this.reels.has(name)) this.reels.set(name, o); yield o;
   }
   /** One frame of a film at x, y, turned. */
@@ -115,7 +115,8 @@ class Art {
 }
 Art.READ = ['frame', 'text', 'colour', 'x', 'y', 'sx', 'sy', 'turn', 'alpha', 'hide', 'ratio', 'over'];
 Art.FINER = 1.5;
-Art.ADDED = new Set(['SunBeam', 'LaserCannon']);
+/** Parts whose light adds up among themselves, but not with the ground: the game keeps each shot as a bitmap. So each is one picture. */
+Art.ONE = new Set(['SunBeam', 'LaserCannon']);
 /** Fire, smoke and light: no finer than the screen. */
 Art.SOFT = new Set(['Tempest', 'Tornado', 'Pineapple', 'MortarHit', 'Bomb', 'Missile', 'MoabMissile', 'Fireball', 'FireRing', 'IceBomb', 'DartExplode', 'SunBeam', 'GlueSplatter']);
 Art.BY_AGE = { Tempest: 56, SpikeyBall: 25, SpikeyBalls: 25 };

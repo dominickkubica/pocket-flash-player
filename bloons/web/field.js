@@ -19,7 +19,7 @@ class Field {
     const { reels, art, pen, born, who } = this, { f } = r, now = r.hud(Rules.STEPS); let o = r.bullets;
     for (let i = r.nBullets; i--; o += 12) {
       if (!(f[o + 9] & 1)) continue; const clip = f[o + 1], reel = reels[clip] ||= art.reel(Names.BULLETS[clip]); let n = f[o + 7];
-      if (this.byAge[clip]) { const id = f[o], k = id & 65535; if (who[k] !== id) { who[k] = id; born[k] = now; } n = 1 + (now - born[k]) % (reel.length - 1); }
+      if (this.byAge[clip]) { const id = f[o], k = id & 65535; if (who[k] !== id) { who[k] = id; born[k] = now; } /* A new one stands still for its first step. */ n = 1 + Math.max(0, now - born[k] - 1) % (reel.length - 1); }
       const a = f[o + 6] * Math.PI / 180, z = f[o + 8] || 1, cos = Math.cos(a) * z, sin = Math.sin(a) * z, far = f[o + 9] & 4 ? this.ahead[clip] : 0, px = f[o + 4], py = f[o + 5]; pen.dx = f[o + 2] - px; pen.dy = f[o + 3] - py;
       art.film(reel[n < reel.length ? n : reel.length - 1], px + far * cos, py + far * sin, cos, sin);
     }
