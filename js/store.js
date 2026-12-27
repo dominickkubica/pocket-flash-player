@@ -35,21 +35,28 @@ function setStageHeight(src,px){
  for(let i=0;i<n;i++){const bit=5+3*n+i,at=8+(bit>>3),m=1<<(7-bit%8);if(val>>(n-1-i)&1)b[at]|=m;else b[at]&=~m}
  return b;
 }
+/* Bloons keeps its file in a database of its own, laid out by bloons/web/store.js: the zip as it is, under the key `game`. Looking never makes the database. */
+const bloonsDb=make=>new Promise((ok,no)=>{const r=indexedDB.open(BLOONS.db,1);r.onupgradeneeded=()=>make?r.result.createObjectStore('files'):r.transaction.abort();r.onerror=e=>{e.preventDefault();make?no(r.error):ok(null)};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)}});
+const bloonsTx=(d,mode,f)=>new Promise((ok,no)=>{const t=d.transaction('files',mode),q=f(t.objectStore('files'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)}).finally(()=>d.close());
+/* Trouble with it must not hide the other games. */
+const hasBloons=async()=>{try{const d=await bloonsDb(false);return!!d&&await bloonsTx(d,'readonly',s=>s.count('game'))>0}catch(e){dbg('bloons',e?.name,e?.message);return false}};
+const putBloons=async b=>bloonsTx(await bloonsDb(true),'readwrite',s=>s.put(b,'game'));
 /* Read each zip completely before storing anything, and store its files in one go, so a bad zip or a full phone changes nothing. */
 async function addZips(files){
  const added=new Set(),bad=[];
  for(const f of files){
   say('Reading '+f.name+'…');
   try{
-   const got=[];
-   for(const[name,data]of await unzip(await f.arrayBuffer().catch(()=>{throw Error('it could not be read')}))){const i=name.indexOf(CDN+'/');if(i>=0)got.push([name.slice(i+CDN.length+1),await inflateSwf(data)])}
+   const got=[],zip=await f.arrayBuffer().catch(()=>{throw Error('it could not be read')});let bloons=false;
+   for(const[name,data]of await unzip(zip)){if(name.split('/').pop()===BLOONS.swf){const b=await inflateSwf(data);if(b[0]!==0x46||b[1]!==0x57||b[2]!==0x53)throw Error('the file looks damaged');bloons=true}
+    const i=name.indexOf(CDN+'/');if(i>=0)got.push([name.slice(i+CDN.length+1),await inflateSwf(data)])}
    const ids=Object.keys(GAMES).filter(id=>got.some(([k])=>k===GAMES[id].root||k.endsWith(`/${GAMES[id].file}.v${GAMES[id].ver}.swf`)));
-   if(!ids.length)throw Error('it is not one of the two games');
+   if(!ids.length&&!bloons)throw Error('it is not one of the three games');
    for(const id of ids)if(!got.some(([k])=>k===GAMES[id].root)||!got.some(([k])=>k.endsWith(`/${GAMES[id].file}.v${GAMES[id].ver}.swf`)))throw Error('part of the game is missing from it');
-   try{await tx('files','readwrite',s=>{for(const[k,v]of got)s.put(v,k)})}catch(e){throw Error(e?.name==='QuotaExceededError'?'there is not enough free space':'it could not be stored')}
-   ids.forEach(id=>added.add(id));
+   try{if(ids.length)await tx('files','readwrite',s=>{for(const[k,v]of got)s.put(v,k)});if(bloons)await putBloons(zip)}catch(e){throw Error(e?.name==='QuotaExceededError'?'there is not enough free space':'it could not be stored')}
+   ids.forEach(id=>added.add(GAMES[id].name));if(bloons)added.add(BLOONS.name);
   }catch(e){dbg('zip',f.name,e.message);bad.push(`${f.name} was not added: ${/fetch|decompress|corrupt|network|offset|invalid/i.test(e.message)?'the file looks damaged':e.message}.`)}
  }
- if(bad.length)throw Error((added.size?'Added '+[...added].map(id=>GAMES[id].name||id).join(' and ')+'. ':'')+bad.join(' '));
+ if(bad.length)throw Error((added.size?'Added '+[...added].join(' and ')+'. ':'')+bad.join(' '));
  try{await navigator.storage?.persist?.()}catch(e){}
 }

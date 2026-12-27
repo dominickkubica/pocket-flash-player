@@ -11,9 +11,10 @@ async function home(){
 async function showGames(){
  const list=[];let last='';try{last=localStorage.getItem('pfp-last')||''}catch(e){}
  for(const id in GAMES){const g=GAMES[id];list.push({id,g,ready:!!(await getFile(g.root))&&!!(await getFile(`zones/pub/${g.gid}/${g.file}.v${g.ver}.swf`))})}
+ list.push({id:BLOONS.id,g:BLOONS,ready:await hasBloons()});
  const plain=x=>x.g.native&&ENGINE==='ruffle/';
  const lead=list.find(x=>x.ready&&x.id===last)||list.find(x=>x.ready),out=[];
- const play=(x,cls,old)=>{const b=make('button',cls,'Play');b.dataset.game=x.id;b.setAttribute('aria-label','Play '+x.g.name+(old?', classic':''));b.onclick=()=>plain(x)&&!old?openNative(x.id):launch(x.id);return b};
+ const play=(x,cls,old)=>{const b=make('button',cls,'Play');b.dataset.game=x.id;b.setAttribute('aria-label','Play '+x.g.name+(old?', classic':''));b.onclick=()=>x.g===BLOONS?openBloons():plain(x)&&!old?openNative(x.id):launch(x.id);return b};
  if(lead){const c=make('div','hero');c.append(make('p','eyebrow',lead.id===last?'LAST PLAYED':'READY TO PLAY'),make('h2','',lead.g.name),play(lead,'btn go'));out.push(c)}
  const rest=list.filter(x=>x!==lead);
  const classic=list.filter(x=>x.ready&&plain(x));
@@ -23,4 +24,6 @@ async function showGames(){
 }
 /* The rebuilt game is a page of its own. It uses the files kept here, and reads the Flash save without ever changing it. */
 function openNative(id){dbg('native',id);try{localStorage.setItem('pfp-last',id)}catch(e){}keepLog();location.href='native/?game='+id}
+/* Bloons too is a page of its own, with its own file and progress. */
+function openBloons(){dbg('bloons');try{localStorage.setItem('pfp-last',BLOONS.id)}catch(e){}keepLog();location.href=BLOONS.page}
 $('file').onchange=async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;busy=true;try{await addZips(f);say('Added and ready to play.')}catch(err){say(err.message||'That file could not be read.')}busy=false;home()};
