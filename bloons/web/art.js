@@ -7,7 +7,7 @@ class Art {
   /** `scale`: pixels of the screen for a unit of the stage. Pictures are made finer than that, so that turned and moving ones stay sharp. */
   constructor(game, pen, brush, scale) {
     this.game = game; this.pen = pen; this.brush = brush; this.scale = scale; this.fine = scale * Art.FINER; this.pics = new Map(); this.sums = new Map(); this.trees = new Map(); this.reels = new Map(); this.groups = new Map(); this.sink = null; this.group = null; this.missing = 0; this.time = 0; this.walks = []; this.bloons = [];
-    this.root = { S: 1, f: this.fine, tint: null, key: '' }; this.soft = { S: 1, f: scale, tint: null, key: 's' }; const at = n => game.part(game.id('Bloon_12')).frames[0].find(c => c.name === n).m; this.places = { glue: at('glue'), freeze: at('freeze') };
+    this.root = { S: 1, f: this.fine, tint: null, key: '' }; this.soft = { S: 1, f: scale, tint: null, key: 's' };
   }
   // ---- pictures ----
   /** The picture with this key; `job` says how to draw it, `res` how many pixels a unit of it has. */
@@ -15,9 +15,15 @@ class Art {
   /** Has it drawn. haste 1: it is missing now. */
   want(p, haste = 2) { if (p.state === 0) { p.state = 1; p.wait = this.brush.ask(p.job, haste, r => this.came(p, r)); } else if (p.state === 1 && haste < 2 && p.wait) this.brush.hurry(p.wait, haste); }
   came(p, r) {
-    p.wait = null; if (p.state !== 1) return; if (!r.bitmap) { p.state = 3; return; } const key = r.sum + (p.add ? '+' : ''); let place = this.sums.get(key); if (!place) { place = this.pen.store(r.bitmap); place.key = key; this.sums.set(key, place); } const k = p.res; p.n = this.pen.number(place, [r.box[0] / k, r.box[1] / k, r.box[2] / k, r.box[3] / k], p.add); p.state = 2;
+    p.wait = null; if (p.state !== 1) return; if (!r.bitmap) { p.state = 3; return; } if (p.cut) r = { ...Art.cut(r, p.cut[0] * p.res, p.cut[1] * p.res), sum: r.sum + '/' + p.cut }; const key = r.sum + (p.add ? '+' : ''); let place = this.sums.get(key); if (!place) { place = this.pen.store(r.bitmap); place.key = key; this.sums.set(key, place); } const k = p.res; p.n = this.pen.number(place, [r.box[0] / k, r.box[1] / k, r.box[2] / k, r.box[3] / k], p.add); p.state = 2;
   }
   drop(p) { if (p.n) { const place = this.pen.where[p.n]; if (this.pen.drop(p.n)) this.sums.delete(place.key); } p.n = 0; p.state = p.state === 3 ? 3 : 0; }
+  /** The picture without what is left of X or above Y (its pixels); a pixel on the edge stays in part. */
+  static cut({ bitmap: b, box }, X, Y) {
+    const x0 = Math.max(0, Math.floor(X - box[0])), y0 = Math.max(0, Math.floor(Y - box[1])), w = Math.max(1, b.width - x0), h = Math.max(1, b.height - y0), data = new Uint8Array(w * h * 4), part = (at, edge) => Math.max(0, Math.min(1, at + 1 - edge));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = part(box[0] + x0 + x, X) * part(box[1] + y0 + y, Y), i = ((y + y0) * b.width + x + x0) * 4, o = (y * w + x) * 4; for (let n = 0; n < 4; n++) data[o + n] = Math.round(b.data[i + n] * k); }
+    return { bitmap: { width: w, height: h, data }, box: [box[0] + x0, box[1] + y0, w, h] };
+  }
   /** The graphics card has lost everything: all is wanted anew. */
   lost() { this.sums.clear(); for (const p of this.pics.values()) { p.n = 0; if (p.state === 2) p.state = 0; } for (const g of this.groups.values()) for (const p of g.pics) this.want(p); }
   /** Lays a picture, or notes that it is missing. */
@@ -68,8 +74,8 @@ class Art {
       this.draw(kid, x + a * X + c * Y, y + b * X + e * Y, a * A + c * B, b * A + e * B, a * C + c * E, b * C + e * E, alpha * p.alpha, p.node);
     }
   }
-  /** The stripes of rank of a tower; they stay upright while it turns. */
-  chevron(movie) { const all = this.chevrons ||= new Map(), k = movie.id * 1000 + movie.frame; let p = all.get(k); if (p === undefined) { const c = this.game.part(movie.id).frames[movie.frame - 1].find(c => c.name === 'rankchevron_mc'); all.set(k, p = c ? this.whole(this.root, c.id, { frame: 1 }, 'c') : null); } return p; }
+  /** The stripes of rank of a tower {p: picture, x, y: where}; null: none. */
+  chevron(movie) { const all = this.chevrons ||= new Map(), k = movie.id * 1000 + movie.frame; let p = all.get(k); if (p === undefined) { const c = this.game.part(movie.id).frames[movie.frame - 1].find(c => c.name === 'rankchevron_mc'); all.set(k, p = c ? { p: this.whole(this.root, c.id, { frame: 1 }, 'c'), x: c.m[4] / 20, y: c.m[5] / 20 } : null); } return p; }
   // ---- films: bullets and bloons, whose frames are lists of parts ----
   /** Records what `f` draws: {p: pictures, m: seven numbers each}. */
   record(f) { const p = [], m = [], had = this.sink; this.sink = (q, ...l) => { p.push(q); m.push(...l); }; try { f(); } finally { this.sink = had; } return { p, m: Float32Array.from(m) }; }
@@ -87,14 +93,14 @@ class Art {
   bloon(rank) {
     const { game } = this, id = game.id('Bloon_' + rank), n = game.part(id).frames.length, row = [{ p: [], m: new Float32Array(0) }], over = rank > 11 ? { glue: { hide: true }, freeze: { hide: true } } : undefined;
     for (let f = 1; f <= n; f++) row.push(this.record(() => { if (rank < 13) return this.lay(this.whole(this.root, id, { frame: f, kids: over }, f), 0, 0, 1, 0, 0, 1, 1); const m = new Movie(game, id); m.halt(f); for (const n in over) { const k = m.at(n); if (k) k.hide = true; } this.draw(m, 0, 0, 1, 0, 0, 1); })); this.bloons[rank] = row;
-    if (rank === 12) { const reel = name => { const id = game.id(name); return game.part(id).frames.map((_, i) => this.whole(this.root, id, { frame: i + 1 }, i + 1)); }; this.glue = [null, ...reel('bloonstd4_fla.glue12_705')]; this.freeze = [null, ...reel('bloonstd4_fla.freeze12_704')]; } return row;
+    if (rank === 12) { const reel = name => { const id = game.id(name); return game.part(id).frames.map((_, i) => this.whole(this.root, id, { frame: i + 1 }, i + 1)); }; this.glue = [null, ...reel('bloonstd4_fla.glue12_705')]; /* The original makes its picture as large as the clip where it lies in Bloon_12, but draws the clip at its own zero into it: so it stands without that shift, and what is left and above is cut off. */ const at = game.part(id).frames[0].find(c => c.name === 'glue'); this.glue.forEach((p, f) => { if (p) { const b = Tracks.pixels(Tracks.box(game, at.id, undefined, { frame: f })); p.cut = [b[0] + at.m[4] / 20, b[2] + at.m[5] / 20]; } }); this.freeze = [null, ...reel('bloonstd4_fla.freeze12_704')]; } return row;
   }
   // ---- groups: what belongs together and is made and given back together ----
   /** 'tower/clip/frame', 'reel/clip', 'bloon/rank'. Walks through all its frames a little at a time and orders the pictures. */
   *walk(g) {
     const [kind, name, frame] = g.name.split('/'), take = p => { if (p) { g.pics.add(p); this.want(p); } }; if (kind === 'reel') { if (!this.reels.has(name)) for (const _ of this.reeling(name)) yield; for (const f of this.reel(name)) f.p.forEach(take); return; }
     if (kind === 'bloon') { for (const f of this.bloon(+name)) f.p.forEach(take); if (name === '12') { this.glue.slice(2).forEach(take); this.freeze.slice(2).forEach(take); } return; }
-    const m = new Movie(this.game, this.game.id(name)); m.halt(+frame); m.settle(); const ace = name === 'MonkeyAce'; const arm = m.at('inner.arm') || m.at('arm'); take(this.chevron(m));
+    const m = new Movie(this.game, this.game.id(name)); m.halt(+frame); m.settle(); const ace = name === 'MonkeyAce'; const arm = m.at('inner.arm') || m.at('arm'); take(this.chevron(m)?.p);
     for (let i = 0; i < 110; i++) { const had = this.sink; this.sink = take; try { const plane = ace && m.at('inner.inner'); if (plane && plane.frame !== +frame) plane.halt(+frame); this.draw(plane || m, 0, 0, 1, 0, 0, 1); } finally { this.sink = had; } if (arm && !arm.playing && i < 60) arm.go(3); m.step(); yield; }
     // An arm may be sent back at any moment, so its parts can meet in any mixture: every frame of each of them.
     if (arm) yield* this.each(arm.id, this.nodeOf(m, arm) || this.root, take, new Set());

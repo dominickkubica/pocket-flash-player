@@ -3,7 +3,7 @@
 class Field {
   constructor(game, pen, brush, art, scale) {
     this.game = game; this.brush = brush; this.pen = pen; this.art = art; this.scale = scale; this.ground = null; this.track = 0; this.towers = new Map(); this.asked = 0; this.reels = Names.BULLETS.map(() => null); this.born = new Int32Array(65536).fill(-1); this.who = new Float64Array(65536).fill(-1);
-    this.byAge = Names.BULLETS.map(n => n in Art.BY_AGE); this.ahead = Names.BULLETS.map(n => n === 'Dart' || n === 'SuperDart' ? 6 : n === 'GiantDart' ? 10 : 0);
+    this.byAge = Names.BULLETS.map(n => n in Art.BY_AGE);
   }
   /** The ground of track `n` (from 1), drawn once pixel by pixel; the last one stays until it is there. */
   setTrack(n) {
@@ -20,17 +20,17 @@ class Field {
     for (let i = r.nBullets; i--; o += 12) {
       if (!(f[o + 9] & 1)) continue; const clip = f[o + 1], reel = reels[clip] ||= art.reel(Names.BULLETS[clip]); let n = f[o + 7];
       if (this.byAge[clip]) { const id = f[o], k = id & 65535; if (who[k] !== id) { who[k] = id; born[k] = now; } /* A new one stands still for its first step. */ n = 1 + Math.max(0, now - born[k] - 1) % (reel.length - 1); }
-      const a = f[o + 6] * Math.PI / 180, z = f[o + 8] || 1, cos = Math.cos(a) * z, sin = Math.sin(a) * z, far = f[o + 9] & 4 ? this.ahead[clip] : 0, px = f[o + 4], py = f[o + 5]; pen.dx = f[o + 2] - px; pen.dy = f[o + 3] - py;
+      const a = f[o + 6] * Math.PI / 180, z = f[o + 8] || 1, cos = Math.cos(a) * z, sin = Math.sin(a) * z, far = f[o + 9] & 4 ? Field.AHEAD[f[o + 10]] || 0 : 0, px = f[o + 4], py = f[o + 5]; pen.dx = f[o + 2] - px; pen.dy = f[o + 3] - py;
       art.film(reel[n < reel.length ? n : reel.length - 1], px + far * cos, py + far * sin, cos, sin);
     }
     pen.dx = pen.dy = 0;
   }
   layBloons(r) {
-    const { pen, art } = this, { f } = r, G = art.places.glue, F = art.places.freeze, gx = G[4] / 20, gy = G[5] / 20, fx = F[4] / 20, fy = F[5] / 20;
+    const { pen, art } = this, { f } = r;
     // The original draws the oldest one last.
     for (let i = r.nBloons, o = r.bloons + 12 * (i - 1); i--; o -= 12) {
       const rank = f[o + 1], px = f[o + 4], py = f[o + 5], x = px, y = py, n = f[o + 7], film = (art.bloons[rank] || art.bloon(rank))[n]; if (!(x > -170 && x < 710 && y > -170 && y < 710)) continue; pen.dx = f[o + 2] - px; pen.dy = f[o + 3] - py;
-      if (rank < 13) { art.film(film, x, y, 1, 0); if (rank === 12) { if (f[o + 10] > 1) art.lay(art.glue[f[o + 10]], x + gx, y + gy, 1, 0, 0, 1, 1); if (f[o + 9] > 1) art.lay(art.freeze[f[o + 9]], x + fx, y + fy, 1, 0, 0, 1, 1); } }
+      if (rank < 13) { art.film(film, x, y, 1, 0); if (rank === 12) { if (f[o + 10] > 1) art.lay(art.glue[f[o + 10]], x, y, 1, 0, 0, 1, 1); if (f[o + 9] > 1) art.lay(art.freeze[f[o + 9]], x, y, 1, 0, 0, 1, 1); } }
       else { /* As in the original: blimps show in 20 directions only. */ const a = Math.floor(f[o + 6] / Field.TURN + .5) * Field.TURN; art.film(film, x, y, Math.cos(a), Math.sin(a)); }
     }
     pen.dx = pen.dy = 0;
@@ -42,13 +42,15 @@ class Field {
     for (let i = r.nTowers; i--; o += 32) {
       const id = f[o], type = f[o + 1], frame = f[o + 5] + 1; let w = all.get(id);
       if (!w) { const m = new Movie(this.game, this.game.id(Names.TOOLS[type][2])); w = { movie: m, type, sent: -1, paid: -1, seen: 0, inner: null, arm: null }; m.halt(frame); w.arm = m.at('inner.arm') || m.at('arm'); w.inner = m.at('inner'); all.set(id, w); }
-      const m = w.movie; w.seen = now; if (m.frame !== frame) { m.halt(frame); w.arm = m.at('inner.arm') || m.at('arm'); w.inner = m.at('inner'); w.sent = -1; }
-      if (f[o + 18] > 0) { const at = now - f[o + 19]; if (at > w.sent) { w.sent = at; const a = w.arm || w.inner; if (a && (type !== 5 || a.frame < 3)) { a.go(f[o + 18]); for (let k = f[o + 19]; k-- > 0;) a.step(); } } }
+      const m = w.movie; w.seen = now; if (m.frame !== frame) { this.raise(m, frame, f[o + 29]); w.arm = m.at('inner.arm') || m.at('arm'); w.inner = m.at('inner'); w.sent = -1; }
+      if (f[o + 18] > 0) { const at = now - f[o + 19]; if (at > w.sent) { w.sent = at; const a = w.arm || w.inner; if (a && (type !== 5 || a.frame < 3)) { a.go(f[o + 18]); a.held = f[o + 19] === 0; for (let k = f[o + 19]; k-- > 1;) a.step(); } } }
       if (type === 5 && w.inner) w.inner.turn = f[o + 13]; if (type === 8 && w.inner) { const n = f[o + 17]; if (w.inner.frame !== n) { w.inner.halt(n); const q = w.inner.at('inner'); if (q && q.frame !== frame) q.halt(frame); } }
       if (type === 12 && f[o + 20] >= 0) { const at = now - f[o + 20]; if (at > w.paid) { w.paid = at; const g = m.at('moneygain'), q = g?.go(3).at('inner.moneygain_txt'); if (q) q.text = '+' + f[o + 21]; } }
     }
     if (all.size > r.nTowers) for (const [id, w] of all) if (w.seen !== now) all.delete(id);
   }
+  /** Shows the clip of an upgrade that came `age` steps ago. What is in both pictures goes on, but passes over one step; what is new stands in its first picture during that step. */
+  raise(m, frame, age) { const had = new Set(Object.values(m.kids)); m.halt(frame); if (!age) { m.held = !m.quiet; return; } for (const k of Object.values(m.kids)) if (had.has(k)) k.held = !k.quiet; else for (let i = age; i-- > 1;) k.step(); }
   /** One of the 35 steps a second for the arms, propellers and the like. */
   step() { for (const w of this.towers.values()) w.movie.step(); }
   /** Everything is laid once a step and kept on the graphics card for the pictures until the next one, which only move it on. */
@@ -67,7 +69,7 @@ class Field {
   }
   drawTower(r, o, t) {
     const { f } = r, { art } = this, w = this.towers.get(f[o]); if (!w) return; const x = f[o + 2], y = f[o + 3], a = f[o + 4] * Math.PI / 180;
-    if (f[o + 7] & 1 && f[o + 6] > 0) this.drawCircle(f[o + 6], x, y); if (w.type === 8) this.drawAce(r, w, x, y, t); else this.pose(w, x, y, Math.cos(a), Math.sin(a), w.movie); const c = art.chevron(w.movie); if (c) art.lay(c, x, y, 1, 0, 0, 1, 1);
+    if (f[o + 7] & 1 && f[o + 6] > 0) this.drawCircle(f[o + 6], x, y); if (w.type === 8) this.drawAce(r, w, x, y, t); else this.pose(w, x, y, Math.cos(a), Math.sin(a), w.movie); const c = art.chevron(w.movie); if (c) { /* A shot sets them upright; new ones turn with the tower until then. */ const u = f[o + 28], cos = Math.cos(a), sin = Math.sin(a), k = u ? 1 : cos, s = u ? 0 : sin; art.lay(c.p, x + cos * c.x - sin * c.y, y + sin * c.x + cos * c.y, k, s, -s, k, 1); }
     if (w.type === 5 && f[o + 7] & 1) this.drawAim(w, x + f[o + 14], y + f[o + 15], f[o + 16]);
   }
   /** The plane flies on between two steps. */
@@ -92,3 +94,5 @@ class Field {
 }
 Field.PLAY = 1540; Field.CIRCLE = 39; Field.AIM = 327;
 Field.TURN = Math.PI / 10;
+/** By type, not by clip: how far a shot's picture stands ahead of its place once it flies (Bullet.Init). Darts of the ace and the Dartling Gun have the same clip and are not shifted. */
+Field.AHEAD = { 0: 6, 9: 10, 11: 6 };

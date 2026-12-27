@@ -43,7 +43,8 @@ class Movie {
   act(m, what, where) { if (!m) return; if (what === 'stop') m.playing = false; else if (what === 'play') m.playing = true; else if (what === 'go') m.go(where); else if (what === 'halt') m.halt(where); else if (what === 'show') m.hide = false; else m.hide = true; }
   /** One step of 35 a second. */
   step() { this.advance(); this.settle(); }
-  advance() { if (this.quiet) return; if (this.runs && this.frames > 1) { const f = this.frame % this.frames + 1; this.frame = f; this.fill(); } for (const d in this.kids) { const k = this.kids[d]; if (!k.fresh) k.advance(); } }
+  /** `held`: sent somewhere by the game itself, not by its own frames: it and all in it pass over the next step, as in the original. */
+  advance() { if (this.held) { this.held = false; return; } if (this.quiet) return; if (this.runs && this.frames > 1) { const f = this.frame % this.frames + 1; this.frame = f; this.fill(); } for (const d in this.kids) { const k = this.kids[d]; if (!k.fresh) k.advance(); } }
   /** What makes a difference to the eye, as a short text. */
   look() {
     let s = this.frame; if (this.hide) return 'x'; if (this.text !== undefined) s += '"' + this.text; if (this.colour) s += 'c' + this.colour; if (this.alpha !== undefined) s += 'a' + this.alpha; if (this.x !== undefined || this.y !== undefined) s += `@${this.x},${this.y}`; if (this.sx !== undefined || this.sy !== undefined) s += `*${this.sx},${this.sy}`; if (this.turn) s += 't' + this.turn;
