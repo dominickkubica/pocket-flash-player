@@ -111,7 +111,7 @@ class Menu {
   drag(id, x, y) { const n = this.fingers.get(id); this.light(n, this.hit(x, y) === n); }
   lift(id, x, y) { const n = this.fingers.get(id); this.fingers.delete(id); if (![...this.fingers.values()].includes(n)) this.light(n, false); if (!Menu.AT_ONCE.has(n) && this.hit(x, y) === n) this.act(n); }
   /** Buttons look pressed under the finger. */
-  light(n, on) { const m = n !== 'wall' && this.screen.at(n); if (m && this.app.game.part(m.id)?.button && m.frame !== (on ? 3 : 1) && !(n === 'spinintro.resumegamebtn' && !this.canResume)) { m.frame = on ? 3 : 1; m.keys = {}; m.fill(); } }
+  light(n, on) { const m = n !== 'wall' && this.screen.at(n); if (m && this.app.game.part(m.id)?.button && m.frame !== (on ? 3 : 1) && !(n === 'spinintro.resumegamebtn' && !this.canResume)) { m.anew(on ? 3 : 1); } }
   /** The mouse of the original stays where it was let go, so a text stays until something else is touched. */
   hover(n) {
     const s = this.screen; if (n === this.over) return; const old = this.over; this.over = n; for (const b of ['sandboxmode', 'apopalypsemode', 'doublecashmode']) if (old === 'chooseDiffBox.' + b && (b === 'doublecashmode' || !this.isOpen(b))) s.at(old).halt(1); if (!n.startsWith('chooseDiffBox.')) return;

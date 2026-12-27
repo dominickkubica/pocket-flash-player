@@ -3,21 +3,25 @@
 class Movie {
   /** `id`: number of the clip. Fields that Stage reads: frame, kids, x, y, sx, sy, turn, alpha, hide, text, colour. */
   constructor(game, id, up = null, name = '') {
-    /** Asleep: nothing in it moves, so a step passes it by until something wakes it. */ this.quiet = false; this.game = game; this.id = id; this.up = up; this.name = name; this.part = game.part(id); this.frames = this.part?.frames ? this.part.button ? 1 : this.part.frames.length : 1; this.frame = 1; this.playing = this.frames > 1; this.kids = {}; this.keys = {}; this.acts = Movie.acts(game, id);
+    /** Asleep: nothing in it moves, so a step passes it by until something wakes it. */ this.quiet = false; this.game = game; this.id = id; this.up = up; this.name = name; this.part = game.part(id); this.frames = this.part?.frames ? this.part.button ? 1 : this.part.frames.length : 1; this.frame = 1; this.playing = this.frames > 1; this.kids = {}; this.filled = 0; this.acts = Movie.acts(game, id);
     this.fill(); if (!up) this.settle();
   }
   static acts(game, id) {
     const all = game.acts ||= new Map(); if (all.has(id)) return all.get(id); game.byId ||= new Map([...game.names].map(([n, i]) => [i, n])); const t = Timeline[game.byId.get(id)], o = !t ? null : Array.isArray(t) ? Object.fromEntries(t.map(f => [f, [['stop']]])) : t; all.set(id, o); return o;
   }
-  /** Puts in the children of the present frame; those that were there before go on. */
+  /** Puts in the children of the present frame; those that were there before go on. What changes from one frame to another is always the same, so it is worked out once. */
   fill() {
-    if (!this.part?.frames) return; const list = this.part.frames[this.frame - 1] || [], seen = new Set();
-    for (const c of list) {
-      const k = c.key ?? c.depth; seen.add(String(c.depth)); if (this.keys[c.depth] === k && this.kids[c.depth]) continue; const p = this.game.part(c.id), field = this.game.tag(c.id)?.c === 37;
-      this.keys[c.depth] = k; if (p?.frames || field || c.name) { const old = this.kids[c.depth], m = this.kids[c.depth] = new Movie(this.game, c.id, this, c.name); if (field && old && old.id === c.id) { m.text = old.text; m.colour = old.colour; } } else delete this.kids[c.depth];
-    }
-    for (const d of Object.keys(this.keys)) if (!seen.has(d)) { delete this.keys[d]; delete this.kids[d]; }
-    this.fresh = true; this.wake();
+    if (!this.part?.frames) return; const from = this.filled || 0, all = this.part.changes ||= new Map(), at = from * 4096 + this.frame; let l = all.get(at); if (!l) all.set(at, l = this.changes(from, this.frame));
+    for (const [c, field] of l.come) { const old = this.kids[c.depth], m = this.kids[c.depth] = new Movie(this.game, c.id, this, c.name); if (field && old && old.id === c.id) { m.text = old.text; m.colour = old.colour; } }
+    for (const d of l.go) delete this.kids[d];
+    this.filled = this.frame; this.fresh = true; this.wake();
+  }
+  /** Shows frame `f` with all children made anew, as a button does under a finger; texts stay. */
+  anew(f) { const old = this.kids; this.kids = {}; this.frame = f; this.filled = 0; this.fill(); for (const d in this.kids) { const m = this.kids[d], o = old[d]; if (o && o.id === m.id && this.game.tag(m.id)?.c === 37) { m.text = o.text; m.colour = o.colour; } } }
+  /** Which children are new and which are gone in frame `b` after frame `a` (0: none yet). Only named ones, texts and clips are children; the rest is just drawn. */
+  changes(a, b) {
+    const kind = c => { const field = this.game.tag(c.id)?.c === 37; return { c, key: c.key ?? c.depth, field, kid: !!(this.game.part(c.id)?.frames || field || c.name) }; }, list = f => new Map((this.part.frames[f - 1] || []).map(c => [c.depth, kind(c)])), had = list(a), now = list(b), come = [], go = [];
+    for (const [d, n] of now) { const o = had.get(d); if (o && o.key === n.key && o.kid) continue; if (n.kid) come.push([n.c, n.field]); else if (o?.kid) go.push(d); } for (const [d, o] of had) if (o.kid && !now.has(d)) go.push(d); return { come, go };
   }
   get playing() { return this.runs; }
   set playing(on) { this.runs = on; if (on) this.wake(); }

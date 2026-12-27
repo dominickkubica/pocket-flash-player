@@ -74,10 +74,12 @@ class Art {
   /** Records what `f` draws: {p: pictures, m: seven numbers each}. */
   record(f) { const p = [], m = [], had = this.sink; this.sink = (q, ...l) => { p.push(q); m.push(...l); }; try { f(); } finally { this.sink = had; } return { p, m: Float32Array.from(m) }; }
   /** Bullets by frame; clips inside run from the frame in which they came. */
-  reel(name) {
-    let o = this.reels.get(name); if (o) return o; const id = this.game.id(name); if (id === undefined) throw Error('no clip ' + name); const n = this.game.part(id).frames.length, m = new Movie(this.game, id), length = Math.max(n, Art.BY_AGE[name] || 1), node = Art.SOFT.has(name) ? this.soft : this.root; o = [{ p: [], m: new Float32Array(0) }];
-    for (let f = 1; f <= length; f++) { if (f > 1) { m.playing = true; m.advance(); m.playing = false; for (const d in m.kids) m.kids[d].settle(); for (const [what, , child] of m.acts?.[f] || []) if (!child && (what === 'show' || what === 'hide')) m.hide = what === 'hide'; } o.push(this.record(() => { if (Art.ADDED.has(name)) { if (!m.hide) this.lay(this.whole(node, id, m, 'r' + m.look(), 1), 0, 0, 1, 0, 0, 1, 1); } else this.draw(m, 0, 0, 1, 0, 0, 1, 1, node); })); }
-    this.reels.set(name, o); return o;
+  reel(name) { let o = this.reels.get(name); if (!o) for (const l of this.reeling(name)) o = l; return o; }
+  /** The same a frame at a time, so that it can be spread over several pictures; it counts once it is whole. */
+  *reeling(name) {
+    let o; const id = this.game.id(name); if (id === undefined) throw Error('no clip ' + name); const n = this.game.part(id).frames.length, m = new Movie(this.game, id), length = Math.max(n, Art.BY_AGE[name] || 1), node = Art.SOFT.has(name) ? this.soft : this.root; o = [{ p: [], m: new Float32Array(0) }];
+    for (let f = 1; f <= length; f++) { if (f > 1) { m.playing = true; m.advance(); m.playing = false; for (const d in m.kids) m.kids[d].settle(); for (const [what, , child] of m.acts?.[f] || []) if (!child && (what === 'show' || what === 'hide')) m.hide = what === 'hide'; } o.push(this.record(() => { if (Art.ADDED.has(name)) { if (!m.hide) this.lay(this.whole(node, id, m, 'r' + m.look(), 1), 0, 0, 1, 0, 0, 1, 1); } else this.draw(m, 0, 0, 1, 0, 0, 1, 1, node); })); if (f < length) yield o; }
+    if (!this.reels.has(name)) this.reels.set(name, o); yield o;
   }
   /** One frame of a film at x, y, turned. */
   film(o, x, y, cos, sin) { const { p, m } = o; for (let i = 0, k = 0; i < p.length; i++, k += 7) { const X = m[k], Y = m[k + 1], a = m[k + 2], b = m[k + 3], c = m[k + 4], e = m[k + 5]; this.lay(p[i], x + cos * X - sin * Y, y + sin * X + cos * Y, cos * a - sin * b, sin * a + cos * b, cos * c - sin * e, sin * c + cos * e, m[k + 6]); } }
@@ -90,7 +92,7 @@ class Art {
   // ---- groups: what belongs together and is made and given back together ----
   /** 'tower/clip/frame', 'reel/clip', 'bloon/rank'. Walks through all its frames a little at a time and orders the pictures. */
   *walk(g) {
-    const [kind, name, frame] = g.name.split('/'), take = p => { if (p) { g.pics.add(p); this.want(p); } }; if (kind === 'reel') { for (const f of this.reel(name)) f.p.forEach(take); return; }
+    const [kind, name, frame] = g.name.split('/'), take = p => { if (p) { g.pics.add(p); this.want(p); } }; if (kind === 'reel') { if (!this.reels.has(name)) for (const _ of this.reeling(name)) yield; for (const f of this.reel(name)) f.p.forEach(take); return; }
     if (kind === 'bloon') { for (const f of this.bloon(+name)) f.p.forEach(take); if (name === '12') { this.glue.slice(2).forEach(take); this.freeze.slice(2).forEach(take); } return; }
     const m = new Movie(this.game, this.game.id(name)); m.halt(+frame); m.settle(); const ace = name === 'MonkeyAce'; const arm = m.at('inner.arm') || m.at('arm'); take(this.chevron(m));
     for (let i = 0; i < 110; i++) { const had = this.sink; this.sink = take; try { const plane = ace && m.at('inner.inner'); if (plane && plane.frame !== +frame) plane.halt(+frame); this.draw(plane || m, 0, 0, 1, 0, 0, 1); } finally { this.sink = had; } if (arm && !arm.playing && i < 60) arm.go(3); m.step(); yield; }

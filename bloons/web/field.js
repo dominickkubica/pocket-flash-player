@@ -31,7 +31,7 @@ class Field {
     for (let i = r.nBloons, o = r.bloons + 12 * (i - 1); i--; o -= 12) {
       const rank = f[o + 1], px = f[o + 4], py = f[o + 5], x = px, y = py, n = f[o + 7], film = (art.bloons[rank] || art.bloon(rank))[n]; if (!(x > -170 && x < 710 && y > -170 && y < 710)) continue; pen.dx = f[o + 2] - px; pen.dy = f[o + 3] - py;
       if (rank < 13) { art.film(film, x, y, 1, 0); if (rank === 12) { if (f[o + 10] > 1) art.lay(art.glue[f[o + 10]], x + gx, y + gy, 1, 0, 0, 1, 1); if (f[o + 9] > 1) art.lay(art.freeze[f[o + 9]], x + fx, y + fy, 1, 0, 0, 1, 1); } }
-      else { const a = f[o + 6]; art.film(film, x, y, Math.cos(a), Math.sin(a)); }
+      else { /* As in the original: blimps show in 20 directions only. */ const a = Math.floor(f[o + 6] / Field.TURN + .5) * Field.TURN; art.film(film, x, y, Math.cos(a), Math.sin(a)); }
     }
     pen.dx = pen.dy = 0;
   }
@@ -91,3 +91,4 @@ class Field {
   drawAim(w, x, y, half) { const id = Field.AIM, p = this.aim ??= this.art.whole(this.art.root, id, { frame: 1 }, 'aim'), z = 2 * half / Tracks.size(Tracks.box(this.game, id))[0]; if (half > 0) this.art.lay(p, x, y, z, 0, 0, z, 1); }
 }
 Field.PLAY = 1540; Field.CIRCLE = 39; Field.AIM = 327;
+Field.TURN = Math.PI / 10;

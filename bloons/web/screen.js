@@ -42,7 +42,7 @@ class Screen {
   empty(p) { const all = new Set([p.sheet, ...[...(p.kept?.values() || [])].map(o => o.sheet)]); for (const s of all) this.pen.away(s); p.kept?.clear(); p.sheet = null; }
   commit(b) {
     if (this.batch === b) this.batch = null; else if (!b.ahead || !b.pieces.ahead) return b.done.forEach(d => d[1]?.close()); for (const [p, bitmap, box, range] of b.done) { p.drawn = range; const look = p.look, film = p.film && (!box || box[2] * box[3] < 4e4); let into = p.sheet; if (film) { if (p.kept.size >= 80) this.empty(p); else if (![...p.kept.values()].some(o => o.sheet === into)) this.pen.away(into); into = null; } else if (p.kept?.size) { this.empty(p); into = null; } if (!bitmap) { p.box = null; this.pen.away(into); p.sheet = null; if (film) p.kept.set(look, { sheet: null, box: null }); continue; } p.sheet = this.pen.sheet(bitmap, into); bitmap.close(); const k = b.ks.get(p); p.box = box.map(v => v / k); if (film) p.kept.set(look, { sheet: p.sheet, box: p.box }); }
-    b.items.forEach((p, i) => { p.hidden = b.hidden[i]; }); if (b.ahead) { b.pieces.ahead = false; return; } this.shown = true; this.commits++; if (b.next && b.next === this.next) { this.next = null; this.pieces = b.pieces; b.next.done(); }
+    b.items.forEach((p, i) => { p.hidden = b.hidden[i]; }); if (b.ahead) { b.pieces.ahead = false; return; } this.shown = true; this.piecemeal = false; this.commits++; if (b.next && b.next === this.next) { this.next = null; this.pieces = b.pieces; b.next.done(); }
   }
   /** Shows the pieces of another arrangement, or without any the original's. */
   use(pieces) {
