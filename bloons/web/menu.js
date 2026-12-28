@@ -52,7 +52,7 @@ class Menu {
     else if (kind === 4) {
       const { track, challenge } = this.game, diff = this.rules.hud(Rules.DIFF); this.earned(); d[['bronze', 'silver', 'gold'][diff] + track] = 'yes'; if (challenge) d['challenge' + challenge] = 'yes'; this.ended = true; this.calm = null; this.save.keepLeft(null); this.save.write(); this.medals();
       const p = s.at(challenge ? 'challengepanel' : 'winpanel'); p.go('drawOn'); p.hide = false; p.at('inner.inner.msg_txt').text = challenge ? 'You completed this challenge!' : 'You passed this track on ' + Names.DIFFS[diff][0];
-    } else if (kind === 5) { this.earned(); this.ended = true; this.calm = null; this.save.keepLeft(null); this.save.write(); const p = s.at('losepanel'); p.go('drawOn'); p.hide = false; }
+    } else if (kind === 5) { this.earned(); this.ended = true; this.calm = null; /* If the page is closed now, Resume Game still leads to the lost round. */ this.save.keepLeft(this.game.challenge || this.rules.hud(Rules.MODE) ? null : this.play.kept()); this.save.write(); const p = s.at('losepanel'); p.go('drawOn'); p.hide = false; }
   }
   unlock(label) { const p = this.screen.at('collectUnlockBox'); p.at('inner').halt(label); p.halt(1); p.go(2); p.hide = false; p.at('inner.newrank_txt').text = String(this.data.userRank); p.at('inner.pulse_mc').hide = false; p.at('inner.buymaxrank_btn').hide = label === 'tacktower'; this.watchTower(); this.sound.play('RankUpSnd'); }
   watchTower() { const p = this.screen.at('collectUnlockBox'), t = p.at('inner.tower'); if (t) t.on = (m, f) => { if (f === 50) { p.halt(1); p.hide = true; } }; }
@@ -60,10 +60,12 @@ class Menu {
   panels() {
     const s = this.screen, won = (m, f) => { if (f === 93) { this.after(); m.hide = true; } }; s.at('winpanel').on = won; s.at('challengepanel').on = won;
     s.at('losepanel').on = (m, f) => {
-      if (f === 88) { const r = this.rules, l = m.at('losescreen'), mode = r.hud(Rules.MODE); l.halt(2); l.at('booster_ad').halt(Math.max(1, Math.ceil(Math.random() * (this.data.userRank >= 16 ? 8 : 3)))); l.at('roundnum_txt').text = String(mode === 2 ? r.hud(22) : r.hud(Rules.ROUND)); l.at('rank_txt').text = String(this.data.userRank); l.at('submitroundbtn').hide = mode !== 0; }
+      if (f === 88) { const r = this.rules, l = m.at('losescreen'), mode = r.hud(Rules.MODE); l.halt(2); l.at('booster_ad').halt(Math.max(1, Math.ceil(Math.random() * (this.data.userRank >= 16 ? 8 : 3)))); l.at('roundnum_txt').text = String(mode === 2 ? r.hud(22) : r.hud(Rules.ROUND)); l.at('rank_txt').text = String(this.data.userRank); l.at('submitroundbtn').hide = !this.play.kept(); }
       if (f === 89) { this.finish(); this.tracks(); s.show('chooseDiffBox'); m.hide = true; }
     };
   }
+  /** Try Again, which stands where the original sent the round to a site that is gone: the lost round once more, with the same defence and money. */
+  again() { const g = this.play.kept(); if (!g || !this.play.again()) return; this.screen.at('losepanel').halt(1); this.clear(); if (!this.game.challenge && !g[5]) { this.calm = g; this.save.keepLeft(g); } this.play.say(`Try round ${g[0] + 1} again. Everything is as it was before the round.`); }
   /** After a win the original sets up the same game anew under the track menu. */
   after() { const { diff } = this.game, s = this.screen, lives = s.at('roundinfo_mc.lives_txt').text; this.finish(); this.tracks(); s.show('output.xpbar'); s.text('output.rbe_txt', '0'); s.text('output.roundnum_txt', ''); s.text('output.diff_txt', Names.DIFFS[diff][0].toUpperCase()); s.text('roundinfo_mc.money_txt', '650'); s.text('roundinfo_mc.lives_txt', lives); s.show('startrnd_btn'); }
   goOn() { this.screen.show('winpanel', false); this.ended = false; this.rules.x.free_play(); this.play.say(Names.text(this.app.game, 'Free play mode!')); this.screen.text('alertbox.msg_txt', Names.text(this.app.game, 'While freeplay mode')); this.screen.show('alertbox'); }
@@ -128,7 +130,7 @@ class Menu {
       case 'chooseDiffBox.sandboxmode': if (this.isOpen(b)) this.begin(1, 1); break; case 'chooseDiffBox.apopalypsemode': if (this.isOpen(b)) this.begin(1, 2); break;
       case 'collectUnlockBox.inner.collectUnlockbtn': s.at('collectUnlockBox.inner.pulse_mc').hide = true; s.at('collectUnlockBox.inner.tower').playing = true; this.sound.play('CollectUnlockSnd'); break;
       case 'areyousure.#3.confirmquit': this.play.close(); this.quit(); break; case 'areyousure.#3.cancelquit': s.at('areyousure').halt(1); break;
-      case 'losepanel.losescreen.menubtn': s.at('losepanel').playing = true; break; case 'winpanel.inner.inner.okbtn': s.at('winpanel').go('drawOff'); break; case 'challengepanel.inner.inner.okbtn': s.at('challengepanel').go('drawOff'); break; case 'winpanel.inner.inner.keepgoingbtn': this.goOn(); break;
+      case 'losepanel.losescreen.menubtn': s.at('losepanel').playing = true; break; case 'losepanel.losescreen.submitroundbtn': this.again(); break; case 'winpanel.inner.inner.okbtn': s.at('winpanel').go('drawOff'); break; case 'challengepanel.inner.inner.okbtn': s.at('challengepanel').go('drawOff'); break; case 'winpanel.inner.inner.keepgoingbtn': this.goOn(); break;
       case 'alertbox.closebtn': s.show('alertbox', false);
     }
   }

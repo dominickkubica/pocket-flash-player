@@ -52,7 +52,12 @@ class Stage {
       if (f & 8) font = this.font(r.word()); if (f & 4) colour = r.colour(t.c === 33); if (f & 1) x = r.word() << 16 >> 16; if (f & 2) y = r.word() << 16 >> 16; if (f & 8) size = r.word();
       const run = { font, size, colour, y, glyphs: [] }; for (let n = r.byte(); n--;) { run.glyphs.push([r.u(g), x]); x += r.s(a); } r.p = r.p; runs.push(run);
     }
-    return t.made = { box, m, runs };
+    this.reword(runs); return t.made = { box, m, runs };
+  }
+  /** Our own words on a button of the original, in its letters: one line in the middle of the old text. */
+  reword(runs) {
+    if (!runs.length || !runs[0].font?.codes) return; const { font, size, colour } = runs[0], letter = new Map([...font.codes].map(([c, i]) => [i, String.fromCharCode(c)])), said = runs.map(r => r.glyphs.map(g => letter.get(g[0])).join('')).join(' ').replace(/\s+/g, ' ').trim(), words = Stage.WORDS[said]; if (!words) return;
+    const l = [...words].map(c => font.codes.get(c.charCodeAt(0))); if (l.includes(undefined)) return; let x = 0; const glyphs = l.map(i => { const g = [i, x]; x += font.glyphs[i].advance * size / font.scale; return g; }), old = runs.flatMap(r => r.glyphs.map(([i, at]) => [at, at + font.glyphs[i].advance * r.size / font.scale])), from = (Math.min(...old.map(o => o[0])) + Math.max(...old.map(o => o[1])) - x) / 2, ys = runs.filter(r => r.glyphs.length).map(r => r.y); for (const g of glyphs) g[1] += from; runs.splice(0, runs.length, { font, size, colour, y: (Math.min(...ys) + Math.max(...ys)) / 2, glyphs });
   }
   /** What a field that scripts fill in looks like. */
   field(id) {
@@ -247,6 +252,7 @@ class Stage {
 /** Flash cuts by the outline of a mask, however faint its colours are. */
 Stage.SOLID = { m: [1, 1, 1, 1], a: [0, 0, 0, 255] };
 Stage.ROOT = -1;
+Stage.WORDS = { 'Submit Round Number': 'Try Again' };
 /** Pixels of finished soft light kept for the next time. */
 Stage.KEEP = 12e6;
 if (typeof module !== 'undefined') module.exports = Stage;

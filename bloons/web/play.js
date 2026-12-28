@@ -15,8 +15,12 @@ class Play {
   resume(numbers, { seed = 1 + Math.floor(Math.random() * 2147483645), xp = 0, rank = 0 } = {}) { this.ready(numbers[2]); this.x.seed(seed); this.x.profile(xp, rank); this.r.fill(numbers); this.x.load(numbers.length); this.opened(); }
   /** The game as plain numbers, to be stored; null if it cannot be saved now. */
   keep() { const n = this.x.save(); this.r.look(); return n ? Array.from(this.r.d.subarray(this.x.buf() / 8, this.x.buf() / 8 + n)) : null; }
-  /** The same for the automatic save: nothing is let go. Null while the original hides Save Game; the older save stays then. */
+  /** The same for the automatic save: nothing is let go. Null during a round and in challenges; the older save stays then. */
   still() { const n = this.x.autosave(); this.r.look(); return n ? Array.from(this.r.d.subarray(this.x.buf() / 8, this.x.buf() / 8 + n)) : null; }
+  /** The numbers of the game that `again` brings back, or null. */
+  kept() { const n = this.x.retry_save(); this.r.look(); return n ? Array.from(this.r.d.subarray(this.x.buf() / 8, this.x.buf() / 8 + n)) : null; }
+  /** After a loss: everything as it was when the lost round was started. */
+  again() { if (!this.x.retry()) return false; this.r.look(); this.field.clear(); this.opened(); return true; }
   ready(track) { this.track = track; this.field.setTrack(track); this.field.clear(); this.r.track(this.game, track); }
   opened() { this.on = true; this.dress(); this.hold = performance.now(); this.stale = true; this.shown = {}; this.slide = null; this.r.read(); this.screen.show('sandboxui', this.r.hud(Rules.MODE) === 1); this.numbers(); }
   close() { this.stale = true; this.on = false; /* The last picture stays until the menu lies ready. */ if (this.screen.pieces) { this.hold = performance.now(); this.leftAt = this.screen.commits; } this.dress(); this.x.quit(); this.field.clear(); this.screen.show('towerinfo', false); this.screen.show('towerplace', false); this.screen.show('toweroptions', false); this.screen.at('areyousure').halt(1); this.over = this.down = this.began = null; }
