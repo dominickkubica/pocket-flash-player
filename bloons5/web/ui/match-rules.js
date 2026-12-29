@@ -25,6 +25,8 @@ class MatchRules {
     const n = this.x.act_info(i); if (!n) return null; const v = this.numbers(n), names = this.text(this.x.act_names(i)).split('\n'), o = { place: i, root: names[0], def: names[1], label: names[2] }; MatchRules.INFO.forEach((k, j) => { o[k] = v[j]; }); o.abilities = []; for (let j = 0; j < v[27]; j++) o.abilities.push({ run: v[28 + j * 3], wait: v[29 + j * 3], pic: v[30 + j * 3] }); return o;
   }
   text(n) { const at = this.x.io(n); this.view(); return new TextDecoder().decode(this.u8.subarray(at, at + n)); }
+  /** Clips that the tower at place `i` needs (`next`: with its next upgrades), or one of the menu by name. */
+  pics(i, next = 0) { return this.numbers(typeof i === 'string' ? this.x.act_pics_of(this.name(i)) : this.x.act_pics(i, next)); }
   /** All towers' abilities: [{place, n, pic, run, wait}], `run` -1 = ready. */
   abilities() { const v = this.numbers(this.x.act_abilities()), l = []; for (let i = 0; i + 4 < v.length; i += 5) l.push({ place: v[i], n: v[i + 1], pic: v[i + 2], run: v[i + 3], wait: v[i + 4] }); return l; }
   /** Place in the list of the tower with this number, or -1. */

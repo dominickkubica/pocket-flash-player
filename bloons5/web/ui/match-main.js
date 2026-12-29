@@ -10,7 +10,7 @@ const Main = {
   },
   store() { return typeof Store !== 'undefined' ? Store : this.files; },
   /** The painters; if they cannot be loaded, once more, twice. */
-  async painters(bytes) { for (let i = 0; ; i++) { const b = new Brush(bytes); let gone; const ok = await Promise.race([b.ready.then(() => true), new Promise(r => { gone = setInterval(() => b.error && r(false), 50); })]); clearInterval(gone); if (ok || i === 2) return b; for (const w of b.workers) w.terminate(); } },
+  async painters(file) { const bytes = Swf.lean(file); for (let i = 0; ; i++) { const b = new Brush(bytes); let gone; const ok = await Promise.race([b.ready.then(() => true), new Promise(r => { gone = setInterval(() => b.error && r(false), 50); })]); clearInterval(gone); if (ok || i === 2) return b; for (const w of b.workers) w.terminate(); } },
   async begin(zip) {
     const c = document.getElementById('c'), bytes = await Swf.unzip(zip, 'btd5-dat'), game = Swf.open(bytes), pen = new Pen(c), brush = await this.painters(bytes), store = this.store(); app = { game, bytes, brush, store, pictures: 0, held: false };
     const kept = await store.file('tables').catch(() => null), good = kept && kept.version === MatchTables.VERSION && kept.size === bytes.length, [x, tables] = await Promise.all([MatchRules.load('web/core.wasm'), good ? kept : MatchTables.make(bytes)]); if (!good) { tables.size = bytes.length; store.keep('tables', tables).catch(() => { }); }

@@ -30,6 +30,8 @@ const Swf = (() => {
   function* tags(b, p = head(b), end = b.length) {
     while (p < end) { const h = u16(b, p); p += 2; let l = h & 63; if (l === 63) { l = u32(b, p); p += 4; } yield { c: h >> 6, p, e: p + l }; p += l; if (!(h >> 6)) break; }
   }
+  /** The file without what a painter never looks at (sounds, scripts, their names): a quarter less in every worker. */
+  function lean(b) { const from = head(b), l = [b.subarray(0, from)]; let n = from; for (const t of tags(b)) { if ([14, 15, 18, 19, 45, 72, 77, 82].includes(t.c)) continue; const h = [t.c << 6 & 255 | 63, t.c >> 2, 0, 0, 0, 0]; const s = t.e - t.p; for (let i = 0; i < 4; i++) h[2 + i] = s >>> i * 8 & 255; l.push(Uint8Array.from(h), b.subarray(t.p, t.e)); n += 6 + s; } const o = new Uint8Array(n); let p = 0; for (const q of l) { o.set(q, p); p += q.length; } return o; }
   async function inflate(data) {
     const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate')); return new Uint8Array(await new Response(s).arrayBuffer());
   }
@@ -216,6 +218,6 @@ const whole = async f => { if (f[0] !== 67) return f; const r = await inflate(f.
     const f = best.how ? new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : d.slice();
     return whole(f);
   }
-  return { open, unzip, inflate, tags, u16, Bits, odd };
+  return { open, unzip, inflate, lean, tags, u16, Bits, odd };
 })();
 if (typeof module !== 'undefined') module.exports = Swf;

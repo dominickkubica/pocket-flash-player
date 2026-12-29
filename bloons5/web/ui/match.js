@@ -13,29 +13,38 @@ class Match {
   scale() { return this.place.field[2] * this.dpr; }
   /** `{track, mode, reverse, fast}` or `{load: numbers}`. Done when the field can be seen. */
   play(o) {
+    this.begun = this.parts = 0;
     const hat = this.app.profile?.specialty?.(); this.x.specialty(hat ? hat.index : -1, hat ? hat.tier : 0);
     if (o.load) { if (!this.r.load(o.load)) return Promise.reject(Error('this game cannot be loaded')); this.what = { track: this.cards.tracks[o.load[1]].id, mode: o.load[2], reverse: !!o.load[3], fast: !!o.load[4] }; }
     else { const n = this.cards.tracks.findIndex(t => t.id === o.track); if (n < 0) return Promise.reject(Error('no track ' + o.track)); this.what = { track: o.track, mode: o.mode | 0, reverse: !!o.reverse, fast: !!o.fast }; this.x.start(n, this.what.mode, +this.what.reverse, +this.what.fast, 1 + Math.floor(Math.random() * 2147483645)); }
     this.settle(); this.say(o.load ? this.cards.back + this.x.wave() : this.cards.welcome[this.what.mode]); const parts = Maps.parts(this.game, this.game.id(this.cards.tracks.find(t => t.id === this.what.track).map)); this.app.profile?.begin?.({ ...this.what, ...o.load && { load: true } }); const tune = this.cards.tracks.find(t => t.id === this.what.track).music; if (tune) this.app.sound?.music?.(tune);
-    return new Promise(done => { this.opening = done; this.art ||= this.newArt(this.scale()); this.field ||= new Field(this.game, this.pen, this.art); const turn = this.turn = {}; this.mapped = false; this.art.map(parts, () => { if (this.turn === turn) this.mapped = true; }); this.field.prepare(); });
+    return new Promise(done => { this.opening = done; this.art ||= this.newArt(this.scale()); this.field ||= new Field(this.game, this.pen, this.art); const turn = this.turn = {}; this.mapped = false; this.art.map(parts, () => { if (this.turn === turn) this.mapped = true; }); this.prepare(); this.warm(); });
   }
+  /** Sandbox can send everything at once. */
+  prepare() { for (const n of ['EntryMarker', 'Burst', 'tower.MortarReticle']) this.art.keep(this.game.id('assets.' + n)); this.field.prepare(this.what.mode === 3 ? undefined : this.x.wave()); }
+  /** Has drawn what towers will show and shoot, before they do: in the original it is there at once. `one`: a place in the list or a name of the menu, else all that stand. */
+  warm(one, next) { const { art, r } = this; if (one === undefined) { for (let i = 0; this.x.unsold(i) >= 0; i++) this.warm(i); return; } for (const id of r.pics(one, next)) if (art.frames(id)) art.soon(id); }
   /** Every one counts its maps from another number: the painters send a tile only once for each. */
   newArt(k) { const a = new Art(this.game, this.pen, this.brush, k); a.token = this.tokens = (this.tokens || 0) + 1e6; return a; }
   /** Everything of the last game is put away. */
   settle() { this.on = true; this.hand = null; this.chosen = -1; this.info = null; this.window = this.panel = null; this.press = null; this.aiming = false; this.fast = false; this.over = false; this.free = this.x.wave() >= Match.ROUNDS[this.what.mode]; this.before = this.r.save(); this.acc = 0; this.camo = this.regrow = false; this.power = '-'; this.kept(); this.step(true); }
-  leave() { this.on = false; this.x.leave(); this.keep(null); this.window = this.panel = null; this.mapped = false; }
+  leave() { this.begun = this.parts = 0; this.on = false; this.x.leave(); this.keep(null); this.window = this.panel = null; this.mapped = false; }
   /** The game as it stood before the running round, for a closed app and for Try Again. */
-  kept() { if (this.on) { const n = this.x.between_rounds() && !this.x.last_round() ? this.r.save() : null; if (n) this.before = n; this.keep(this.over && !this.before ? null : this.before); } }
+  kept() { this.finish(); if (this.on) { const n = this.x.between_rounds() && !this.x.last_round() ? this.r.save() : null; if (n) this.before = n; this.keep(this.over && !this.before ? null : this.before); } }
   keep(n) { const s = JSON.stringify(n); if (s === this.keptAs) return; this.keptAs = s; if (this.app.profile?.keepLeft) this.app.profile.keepLeft(n); else try { n ? localStorage.setItem('bloons5-native/left', s) : localStorage.removeItem('bloons5-native/left'); } catch { } }
   /** The lost round starts over: map, towers, money and lives exactly as before it. */
-  again() { if (!this.before || !this.r.load(this.before)) return false; const free = this.free; this.settle(); this.free = free; this.close(); return true; }
+  again() { this.finish(); if (!this.before || !this.r.load(this.before)) return false; const free = this.free; this.settle(); this.free = free; this.close(); return true; }
   start() { this.kept(); if (!this.x.start_round()) return; this.saved = 0; this.power = String(this.x.rbe()); this.hush(); this.stale = true; }
   sound(n) { this.app.sound?.play?.(n); }
 
   // ---- steps ----
   /** One picture of the original: the rules go on (`quiet`: they only draw). */
+  /** Works on the coming picture of the rules while the last one is still on show: fast forward is three steps, and all at once they would hold up a picture. `begun`: 0 not begun, 1 on the way, 2 complete but not shown. */
+  early() { const all = this.x.get_speed(); if (this.begun === 2 || !all) return; const want = Math.round(this.acc * 4 / 3 * all); while (this.begun !== 2 && this.parts < want) { this.parts++; this.begun = this.x.frame_part() ? 2 : 1; } }
+  /** Brings that work to its end. Comes before everything a finger tells the rules, so that it falls between two pictures, as in the original. */
+  finish() { if (this.begun) { this.step(); this.acc -= 1; } }
   step(quiet) {
-    const { x, r } = this; if (quiet) { const s = x.get_speed(); x.speed(0); x.frame(); x.speed(s || 1); } else x.frame();
+    const { x, r } = this; if (quiet) { this.finish(); const s = x.get_speed(); x.speed(0); x.frame(); x.speed(s || 1); } else { while (this.begun !== 2) this.begun = x.frame_part() ? 2 : 1; } this.begun = this.parts = 0;
     const [f, at, n] = r.rows(); if ((n + 40) * 12 > this.rows.length) this.rows = new Float32Array((n + 120) * 24); this.rows.set(f.subarray(at, at + n * 12)); this.count = n; this.low = x.draw_shade(); this.high = x.draw_line(); this.fresh = true; this.stale = true;
     if (!quiet) { this.app.profile?.earn?.(x.xp()); for (const s of r.sounds()) this.app.sound?.cue?.(s); for (const n of r.news()) this.news(n); }
     if (this.chosen >= 0) this.look(); this.skills = r.abilities(); if (!quiet) this.firsts(); if (this.said) { const q = this.said; q.at++; if (q.at > 342) this.said = null; if (q.at < 13 || q.at > 330) this.stale = true; }
@@ -43,7 +52,7 @@ class Match {
   /** What the rules say of the chosen tower; nothing when it is gone. */
   look() { const i = this.r.find(this.chosen); this.info = i < 0 ? null : this.r.tower(i); if (!this.info) { this.chosen = -1; this.aiming = false; } this.stale = true; }
   news(n) {
-    if (n === 2) { this.fast = false; if (this.tipsOn() && this.what.mode !== 5) this.say(this.cards.rounds[this.x.wave() - 1]); const won = this.r.news().includes(3); if (!won) this.kept(); }
+    if (n === 2) { this.prepare(); this.fast = false; if (this.tipsOn() && this.what.mode !== 5) this.say(this.cards.rounds[this.x.wave() - 1]); const won = this.r.news().includes(3); if (!won) this.kept(); }
     if (n === 1) this.fast = this.x.get_speed() > 1; if (n === 3) { this.free = true; this.kept(); if (!this.app.profile?.roundOver) this.open({ panel: 'win' }); } if (n === 4 && !this.over) { this.over = true; this.drop(); this.sound('assets.sound.GameOver'); this.open({ panel: 'gameover', round: this.x.wave() + 1 }); }
     if (n === 2) for (const w of this.app.profile?.roundOver?.({ wave: this.x.wave() - 1, rbe: this.x.rbe_over(), towers: this.towers().map(t => ({ id: t.root, spent: t.spent })), ...this.what }) || []) this.open(w); this.stale = true;
   }
@@ -157,21 +166,21 @@ class Match {
   }
   /** The field at another size: the old pictures stay, laid larger or smaller, until the new ones are there. */
   remake(k) { if (this.swap) this.scrap(this.swap); this.swap = null; if (Math.abs(k / this.art.scale - 1) < 1e-6) return; const a = this.swap = this.newArt(k); a.map(this.art.mapOf[0], () => { a.mapped = true; }); }
-  scrap(a) { a.leave(); for (const l of [a.pics, a.rims]) for (const p of l.values()) { a.drop(p); p.state = 4; } a.mapOf = null; }
+  scrap(a) { this.pen.ends(a.own); this.pen.ends(a.own + 1); a.leave(); for (const l of [a.pics, a.rims]) for (const p of l.values()) { a.drop(p); p.state = 4; } a.mapOf = null; }
   /** Are the new pictures ready for all that is on the field now? */
-  swapped() { const a = this.swap; if (!a || !a.mapped) return; let missing = 0; for (let i = 0, o = 0; i < this.count; i++, o += 12) { const id = this.rows[o]; if (!id || id === 0xffffff || a.now5.parts.some(p => p.id === id) || this.field.ground(id)) continue; const p = a.pic(id, this.rows[o + 1]); if (p.state < 2) { missing++; a.want(p, 1); } } if (missing) return; const old = this.art; this.art = a; this.field.art = a; this.swap = null; this.field.stale = true; this.pen.version++; this.field.prepare(); this.scrap(old); }
+  swapped() { const a = this.swap; if (!a || !a.mapped) return; let missing = 0; for (let i = 0, o = 0; i < this.count; i++, o += 12) { const id = this.rows[o]; if (!id || id === 0xffffff || a.now5.parts.some(p => p.id === id) || this.field.ground(id)) continue; const p = a.pic(id, this.rows[o + 1]); if (p.state < 2) { missing++; a.want(p, 1); } } if (missing) return; const old = this.art; this.art = a; this.field.art = a; this.swap = null; this.field.stale = true; this.pen.version++; this.prepare(); this.warm(); this.scrap(old); }
   lost() { this.pen.build(); this.art?.lost(); if (this.swap) { this.swap.lost(); } this.board.lost(); this.dim = null; this.wood = null; this.woods = null; this.stale = true; if (this.field) this.field.stale = true; }
 
   // ---- a picture ----
   draw(now) {
     const dt = Math.min(.1, (now - (this.last || now)) / 1000), { pen, brush, board } = this; this.last = now; this.now = now / 1000; brush.take(this.opening ? 12 : 2); if (!this.on || !this.mapped) return this.waits(); this.acc += dt * 30; let n = 0;
-    while (this.acc >= 1) { this.acc--; if (n++ > 3) { this.acc = 0; break; } if (this.window) { this.window.at++; if (this.window.leaving && this.window.at > 14) { const t = this.window.then; this.nextWindow(); t?.(); if (!this.on) return; } this.stale = true; } if (!this.held()) this.step(); }
+    while (this.acc >= 1) { this.acc--; if (n++ > 3) { this.acc = 0; break; } if (this.window) { this.window.at++; if (this.window.leaving && this.window.at > 14) { const t = this.window.then; this.nextWindow(); t?.(); if (!this.on) return; } this.stale = true; } if (!this.held()) this.step(); } if (!this.held() && this.on) this.early();
     this.swapped(); this.lift(); if (this.saved && this.now - this.saved > 1.6) { this.saved = 0; this.stale = true; }
     if (this.stale || this.board.version !== this.seen) { this.stale = false; this.taps = []; const out = this.scene(this.place, this.taps); this.bubble(out); this.tooltip(out); if (this.window) { this.taps = []; this.above = []; this.windowScene(this.above, this.taps); } else this.above = null; board.want(out, this.fit); this.fit = false; this.top ||= new Board(this.game, pen, brush); this.top.looks = board.looks; if (this.above) this.top.want(this.above, true); this.seen = this.board.version; }
     if (this.opening && !this.ready()) return; if (this.opening) { const o = this.opening; this.opening = null; this.acc = 0; o(); }
-    const [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, L = Math.round(fx * d), T = Math.round(fy * d); this.art.now = this.now; pen.begin(L, T, k, this.held() && !this.window ? 1 : Math.min(1, this.acc)); this.ground(); pen.place({ x: 0, y: 0, k: 1 }); pen.clip(0, 0, 700, 520); const [count, ring] = this.extra(); this.field.chosen = this.info ? this.rim() : 0; this.field.draw(this.rows, 0, count, this.fresh || this.moved, ring); this.fresh = this.moved = false; pen.clip(); board.draw(this.now);
+    const [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, L = Math.round(fx * d), T = Math.round(fy * d); this.art.now = this.now; pen.begin(L, T, k, this.held() && !this.window ? 1 : Math.max(0, Math.min(1, this.acc))); this.ground(); pen.place({ x: 0, y: 0, k: 1 }); pen.clip(0, 0, 700, 520); const [count, ring] = this.extra(); this.field.chosen = this.info ? this.rim() : 0; this.field.draw(this.rows, 0, count, this.fresh || this.moved, ring); this.fresh = this.moved = false; pen.clip(); board.draw(this.now);
     if (this.window) { const a = .5 * (this.window.leaving ? 1 - Math.min(1, this.window.at / 14) : Math.min(1, this.window.at / 14)); this.dim ||= pen.sheet({ width: 1, height: 1, data: new Uint8Array([0, 0, 0, 255]) }); pen.place(null); pen.lay(this.dim, 0, 0, pen.canvas.width, pen.canvas.height, a); this.top.draw(this.now); } pen.flush(); this.pictures = (this.pictures || 0) + 1;
-    if (now - (this.tidied || 0) > 5000) { this.tidied = now; board.tidy(); this.art.tidy(9e7, 20); this.ahead(); }
+    if (now - (this.tidied || 0) > 5000) { this.tidied = now; board.tidy(); this.art.tidy(Match.ROOM, 20); this.ahead(); } this.art.few();
   }
   waits() { }
   /** Can the first picture be shown as a whole? */
@@ -181,10 +190,15 @@ class Match {
   /** The other way of holding the phone is drawn while there is time, so that turning it costs nothing. */
   ahead() { if (this.board.next || this.window) return; for (const o of this.scene(this.other)) o.look.used = this.now; this.plank(this.other); }
   /** The original's planks behind everything around the field. */
-  ground(ask) { const s = this.plank(this.place); if (ask) return; const { pen } = this; if (s?.sheet) { pen.place(null); pen.lay(s.sheet, 0, 0, s.sheet.w, s.sheet.h); } }
+  ground(ask) { const s = this.plank(this.place); if (ask) return; const { pen } = this; if (s?.sheet) { pen.place(null); for (const q of s.sheet) pen.lay(q.sheet, q.x, q.y, q.sheet.w, q.sheet.h); } }
   plank(place) {
     const all = this.woods ||= new Map(), key = place.size.join(); let s = all.get(key); if (s) return s.sheet ? s : null; s = { sheet: null }; const W = Math.round(place.size[0] * this.dpr), H = Math.round(place.size[1] * this.dpr), k = 1.3 * this.dpr, id = this.id('bottomPannel.#1.#1'), base = []; if (this.asking === key) return null; this.asking = key;
-    for (let j = 0, y = -1; y * 24.7 * k < H; y++, j++) for (let x = -1; x * 100 * k < W; x++) base.push({ id, m: [k, 0, 0, k, (x * 100 + (j & 1) * 50) * k, y * 24.7 * k] }); this.brush.ask({ base, w: W, h: H, one: k }, 0, r => { this.asking = null; s.sheet = this.pen.sheet(r.bitmap); all.set(key, s); if (all.size > 3) { const [o, q] = all.entries().next().value; this.pen.away(q.sheet); all.delete(o); } this.stale = true; }); return null;
+    for (let j = 0, y = -1; y * 24.7 * k < H; y++, j++) for (let x = -1; x * 100 * k < W; x++) base.push({ id, m: [k, 0, 0, k, (x * 100 + (j & 1) * 50) * k, y * 24.7 * k] }); this.brush.ask({ base, w: W, h: H, one: k }, 0, r => { this.asking = null; s.sheet = this.around(r.bitmap, place); all.set(key, s); if (all.size > 3) { const [o, q] = all.entries().next().value; for (const p of q.sheet || []) this.pen.away(p.sheet); all.delete(o); } this.stale = true; }); return null;
+  }
+  /** Only what the field leaves free of it: strips above, left, right and below. */
+  around({ width: W, height: H, data }, place) {
+    const [fx, fy, fk] = place.field, d = this.dpr, l = Math.max(0, Math.ceil(fx * d) + 3), t = Math.max(0, Math.ceil(fy * d) + 3), r = Math.min(W, Math.floor((fx + 700 * fk) * d) - 3), b = Math.min(H, Math.floor((fy + 520 * fk) * d) - 3), from = new Uint32Array(data.buffer, data.byteOffset, W * H);
+    return [[0, 0, W, t], [0, t, l, b - t], [r, t, W - r, b - t], [0, b, W, H - b]].filter(q => q[2] > 0 && q[3] > 0).map(([x, y, w, h]) => { const o = new Uint32Array(w * h); for (let j = 0; j < h; j++) o.set(from.subarray((y + j) * W + x, (y + j) * W + x + w), j * w); return { x, y, sheet: this.pen.sheet({ width: w, height: h, data: new Uint8Array(o.buffer) }) }; });
   }
   /** Number that the pictures of the chosen tower carry. */
   rim() { const { rows, info: t } = this; for (let i = this.count - 1; i >= 0; i--) { const o = i * 12; if (rows[o] === this.displayOf(t) && Math.abs(rows[o + 2] - t.x) < .01 && Math.abs(rows[o + 3] - t.y) < .01) return rows[o + 11]; } return 0; }
@@ -217,27 +231,28 @@ class Match {
 
   // ---- what is done ----
   /** Takes a tower (or an agent) into the hand. */
-  take(def, cost, agent = null) { this.unchoose(); this.hand = { id: def.id, def, cost, agent, turn: this.x.pick(this.r.name(def.id)), at: null, seen: false, ok: false }; this.stale = true; }
+  take(def, cost, agent = null) { this.finish(); this.unchoose(); this.hand = { id: def.id, def, cost, agent, turn: this.x.pick(this.r.name(def.id)), at: null, seen: false, ok: false }; this.warm(def.id); this.stale = true; }
   drop() { this.hand = null; this.moved = this.stale = true; }
   /** The tower in hand stands at x, y on the field now. */
   carry(x, y) { const h = this.hand; if (!h) return; h.at = [x, y]; h.seen = x >= 0 && y >= 0 && x <= 700 && y <= 520; h.ok = h.seen && this.affords(h) && !!this.x.can_place(this.r.name(h.id), x, y); this.moved = true; this.stale = true; }
   affords(h) { if (h.agent) return true; return this.x.spare(this.r.name(h.id)) > 0 || this.x.price(this.r.name(h.id), h.cost) <= this.x.cash(); }
   put() {
+    this.finish();
     const h = this.hand; if (!h?.seen || !h.ok) return false; const [x, y] = h.at; if (h.agent) { if (!this.x.act_use(this.r.name(h.agent.id), x, y, +h.agent.pro)) return false; this.spend(h.agent); this.drop(); this.step(true); const n = this.towersCount() - 1; if (n >= 0) this.choose(this.x.unsold(n)); return true; }
     const t = this.x.place(this.r.name(h.id), h.cost, x, y, h.turn); if (t < 0) return false; const small = h.id === 'RoadSpikes' || h.id === 'ExplodingPineapple'; if (small && this.x.allowed(this.r.name(h.id)) && this.affords(h)) { h.turn = this.x.pick(this.r.name(h.id)); h.seen = false; this.moved = true; } else this.drop(); this.step(true); if (!small) this.choose(t); if (h.id === 'BananaFarm' && !(this.known ||= new Set()).has(10)) this.explain(10); return true;
   }
   towersCount() { let i = 0; while (this.x.unsold(i) >= 0) i++; return i; }
   spend(a) { const p = this.app.profile; if (p?.consume) { const text = p.consume(a.id); if (text) this.open({ panel: 'event', text, pic: a.pic }); } else this.stock[a.id] = a.count - 1; }
-  choose(t) { this.chosen = t; this.look(); if (this.info) { this.aiming = this.info.system === 2 || this.info.system < 0 && this.info.system0 === 2; this.aim = null; this.sound('assets.sounds.Select'); } this.moved = true; }
+  choose(t) { this.chosen = t; this.look(); if (this.info) { this.aiming = this.info.system === 2 || this.info.system < 0 && this.info.system0 === 2; this.aim = null; this.sound('assets.sounds.Select'); this.warm(this.info.place, 1); } this.moved = true; }
   unchoose() { this.chosen = -1; this.info = null; this.aiming = false; this.moved = this.stale = true; }
   /** The nearest tower within 50 units; spikes, pineapples and platforms with something on them are passed by. */
   towerAt(x, y) { let best = -1, near = 2500; for (const t of this.towers()) { if (!t || t.root === 'RoadSpikes' || t.root === 'ExplodingPineapple') continue; const d = (t.x - x) ** 2 + (t.y - y) ** 2; if (d < near) { near = d; best = t.t; } } return best; }
   /** A button. */
   act(tap) {
-    const { x, info: t } = this, n = +/\d*$/.exec(tap)[0], i = t ? t.place : -1; this.stale = true; if (this.window) return this.answer(tap); let good = true;
+    this.finish(); const { x, info: t } = this, n = +/\d*$/.exec(tap)[0], i = t ? t.place : -1; this.stale = true; if (this.window) return this.answer(tap); let good = true;
     if (/^agent/.test(tap)) { const a = this.agentList()[n]; if (a.count < 1 || !this.agentOpen(a)) good = false; else if (a.tower) this.take(a.tower, 0, a); else if (x.act_use(this.r.name(a.id), 0, 0, +a.pro)) { this.spend(a); } }
     else if (/^skill/.test(tap)) { const o = this.kinds()[n]; good = !!o && o.run < 0 && !!x.act_ability(o.place, o.n); } else if (/^send/.test(tap)) x.send(n, +this.regrow, +this.camo);
-    else if (/^upgrade/.test(tap)) { good = !!t && this.open1?.[tap] && x.upgrade(t.t, n - 1) === 0; if (good) { this.sound('assets.sounds.Upgrade'); this.step(true); this.look(); } return; }
+    else if (/^upgrade/.test(tap)) { good = !!t && this.open1?.[tap] && x.upgrade(t.t, n - 1) === 0; if (good) { this.sound('assets.sounds.Upgrade'); this.warm(this.info.place); this.step(true); this.look(); if (this.info) this.warm(this.info.place, 1); } return; }
     else switch (tap) {
       case 'play': if (x.between_rounds() && this.what.mode !== 3) { this.start(); break; } this.fast = !this.fast; x.speed(this.fast ? 3 : 1); break;
       case 'cancel': this.drop(); break; case 'home': this.open({ panel: 'quit', message: 'Are you sure you want to quit?\nIf you quit, the bloons win!' }); break; case 'sell': good = !!t?.sells; if (good) { x.sell(t.t); this.unchoose(); this.step(true); } break;
@@ -253,6 +268,8 @@ class Match {
     if (tap === 'on') this.explain(11); if (tap === 'no' || tap === 'on') this.close(); else if (tap === 'yes' || tap === 'menu') this.close(() => home()); else if (tap === 'other') this.close(() => home('tracks')); else if (tap === 'ok') { if (this.window.panel === 'win') { this.window.taken = true; this.stale = true; } else this.close(); } else if (tap === 'again') this.again();
   }
 }
+/** Bytes of pictures at which the longest unseen ones are given back. */
+Match.ROOM = 1.2e8;
 Match.ROUNDS = [50, 65, 85, 1e9, 1e9, 1e9]; Match.MODES = ['Easy', 'Medium', 'Hard', 'Sandbox', 'Deflation', 'Apopalypse']; Match.AIMS = ['first', 'last', 'strong', 'close', 'submerge']; Match.FLIGHT = ['circle_btn', 'vert_btn', 'horiz_btn'];
 Match.BLOONS = ['Red', 'Blue', 'Green', 'Yellow', 'Pink', 'Black', 'Ice', 'Lead', 'Zebra', 'Rainbow', 'Ceramic', 'MOAB', 'BFB', 'OMFG'];
 /** Steady frames of an upgrade's right half. */

@@ -25,10 +25,24 @@ const Painter = {
     let p = 1, q = 7; for (let j = u; j <= o; j++) for (let i = j * w + l, n = j * w + r; i <= n; i++) { p = Math.imul(p ^ d[i], 16777619); p ^= p >>> 15; q = Math.imul(q + d[i], 0x5bd1e995); q ^= q >>> 13; } return { x: l, y: u, w: r - l + 1, h: o - u + 1, sum: `${r - l} ${o - u} ${p} ${q}` };
   },
   /** For the atlas: only what is really covered. Box in pixels around the thing's own zero, with the empty edge. */
-  picture({ id, state, m, tint, one, see, thrift, split }) {
+  picture({ id, state, m, tint, one, see, thrift, split, sparse }) {
     const { stage, a } = this, b = stage.bounds(id, state, m, true); if (b && see) { b[0] = Math.max(b[0], 0); b[1] = Math.max(b[1], 0); b[2] = Math.min(b[2], see[0]); b[3] = Math.min(b[3], see[1]); } if (!b || !(b[2] > b[0]) || !(b[3] > b[1])) return {}; const x = Math.floor(b[0]) - 1, y = Math.floor(b[1]) - 1, w = Math.min(2000, Math.ceil(b[2]) + 1 - x), h = Math.min(2000, Math.ceil(b[3]) + 1 - y);
-    a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - x, m[5] - y], tint, one); const k = this.covered(g, w, h); if (!k) return {}; if (split && k.w * k.h > 1.5e4) { const l = this.split(a, k.x, k.y, k.x + k.w, k.y + k.h); for (const t of l) { t.box[0] += x; t.box[1] += y; } return { tiles: l }; } const o = { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 1), box: [x + k.x - 1, y + k.y - 1, k.w + 2, k.h + 2], sum: k.sum }; if (!thrift) return o;
+    a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - x, m[5] - y], tint, one); const k = this.covered(g, w, h); if (!k) return {}; if (sparse) { const l = this.islands(g, w, k); if (l) return { tiles: l.map(q => { const t = this.cut(a, q[0], q[1], q[2], q[3], 1), d = new Uint32Array(t.data.buffer); let p = 1, u = 7; for (let i = 0; i < d.length; i++) { p = Math.imul(p ^ d[i], 16777619); p ^= p >>> 15; u = Math.imul(u + d[i], 0x5bd1e995); u ^= u >>> 13; } t.box = [x + q[0] - 1, y + q[1] - 1, q[2] + 2, q[3] + 2]; t.sum = `${q[2]} ${q[3]} ${p} ${u} part`; return t; }) }; } if (split && k.w * k.h > 1.5e4) { const l = this.split(a, k.x, k.y, k.x + k.w, k.y + k.h); for (const t of l) { t.box[0] += x; t.box[1] += y; } return { tiles: l }; } const o = { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 1), box: [x + k.x - 1, y + k.y - 1, k.w + 2, k.h + 2], sum: k.sum }; if (!thrift) return o;
     for (const f of [8, 4, 2]) { /* With an empty edge at the coarse size, and a whole number of coarse pixels. */ if (k.w < f * 4 || k.h < f * 4) continue; const W = Math.ceil(k.w / f) * f, H = Math.ceil(k.h / f) * f, t = this.coarser(this.cut(a, k.x, k.y, W, H, f), f); if (t) return { bitmap: t, box: [x + k.x - f, y + k.y - f, W + 2 * f, H + 2 * f], sum: k.sum + '/' + f }; } return o;
+  },
+  /**
+   * A picture that is mostly air (the propellers of a blimp, sparks) as the few boxes in which something is: cut only along rows and columns that are wholly empty, so that nothing is ever cut through.
+   * Boxes [x, y, w, h], or null when that saves less than a quarter.
+   */
+  islands(g, W, k) {
+    if (k.w * k.h < 3000) return null; const d = new Uint32Array(g.getImageData(k.x, k.y, k.w, k.h).data.buffer), w = k.w, GAP = 4, out = [];
+    const cut = (x0, y0, x1, y1, deep) => {
+      const col = new Uint8Array(x1 - x0), row = new Uint8Array(y1 - y0); for (let y = y0; y < y1; y++) for (let x = x0, i = y * w + x0; x < x1; x++, i++) if (d[i] >>> 24) { col[x - x0] = 1; row[y - y0] = 1; }
+      const runs = (l, from) => { const r = []; let a = -1, last = -1; for (let i = 0; i < l.length; i++) if (l[i]) { if (a < 0) a = i; else if (i - last > GAP) { r.push([from + a, from + last + 1]); a = i; } last = i; } if (a >= 0) r.push([from + a, from + last + 1]); return r; };
+      const X = runs(col, x0), Y = runs(row, y0); if (!X.length) return; const lost = r => r.length < 2 ? 0 : 1 - r.reduce((s, q) => s + q[1] - q[0], 0) / (r.at(-1)[1] - r[0][0]);
+      if (deep > 5 || X.length < 2 && Y.length < 2) { out.push([k.x + X[0][0], k.y + Y[0][0], X.at(-1)[1] - X[0][0], Y.at(-1)[1] - Y[0][0]]); return; }
+      if (lost(X) >= lost(Y)) for (const q of X) cut(q[0], Y[0][0], q[1], Y.at(-1)[1], deep + 1); else for (const q of Y) cut(X[0][0], q[0], X.at(-1)[1], q[1], deep + 1);
+    }; cut(0, 0, k.w, k.h, 0); return out.length > 1 && out.length <= 24 && out.reduce((s, q) => s + (q[2] + 2) * (q[3] + 2), 0) < (k.w + 2) * (k.h + 2) * .75 ? out : null;
   },
   /** A part of the screen at exactly its pixels. `see`: only what lies in this box of pixels [left, top, right, bottom], else all of it. */
   sheet({ id, state, m, tint, one, see }) {
