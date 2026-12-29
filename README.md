@@ -1,6 +1,6 @@
 # Pocket Flash Player
 
-A touch-friendly, offline front end for [Ruffle](https://ruffle.rs), the open-source Flash emulator, made for playing The Space Game on an iPhone in full-screen landscape, with a rebuilt Bloons TD 4 beside it. It plays game files that you supply yourself.
+A touch-friendly, offline front end for [Ruffle](https://ruffle.rs), the open-source Flash emulator, made for playing The Space Game on an iPhone in full-screen landscape, with rebuilt Bloons TD 4 and Bloons TD 5 beside it. It plays game files that you supply yourself.
 
 **No game files are included.** Files you add are kept in your own browser. This project is not affiliated with the games' creators, who keep all rights to them.
 
@@ -26,6 +26,7 @@ Plain scripts with no build step. They share one global scope and load in this o
 | `js/main.js` | Start-up |
 | `native/` | The Space Game rebuilt without Flash: rules in WebAssembly, drawing in WebGL 2. It reads the game file kept by this player |
 | `bloons/` | Bloons TD 4 rebuilt in the same way, a page of its own. It keeps its file in the database `bloons-native` and its progress under `bloons-native/`; `bloons/web/save.js` is also loaded by the player to copy that progress |
+| `bloons5/` | Bloons TD 5 rebuilt in the same way, a page of its own. It works its tables out from your own zip on the phone. Its file is in the database `bloons5-native`, its progress under `bloons5-native/`; `bloons5/web/ui/profile.js` is also loaded by the player to copy that progress |
 
 After changing any file, bump `VERSION` in `sw.js`, and list new files there.
 
