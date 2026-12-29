@@ -1,5 +1,5 @@
 // The menus around a game, all drawn from the player's own file: village, choose game, tracks, game mode, extreme tracks, questions, and the curtain while a game loads. Rules and words as in the original (gui.mainMenu.*).
-// Own canvas above the match; while it is open it takes all touches. Every picture is painted once at the screen's own pixels and kept. Accounts, scores, co-op, missions of the day and purchases for real money are gone: their buttons light up and do nothing.
+// Own canvas above the match; while it is open it takes all touches. Every picture is painted once at the screen's own pixels and kept. Accounts, scores, co-op and missions of the day are gone: their buttons light up and do nothing.
 'use strict';
 class Menus {
   constructor(app) {
@@ -8,7 +8,7 @@ class Menus {
   }
   // ---- going about ----
   /** Back to the village; `where`: 'tracks' opens the tracks over it. */
-  home(where) { this.canvas.style.display = ''; this.open = true; this.curtain = null; this.views = [{ name: 'village' }]; if (where === 'tracks') this.views.push({ name: 'tracks', t: 14 }); this.sound?.music('assets.music.Jazz'); this.fresh(); }
+  home(where) { this.canvas.style.display = ''; this.open = true; this.over = false; this.curtain = null; this.views = [{ name: 'village' }]; if (where === 'tracks') this.views.push({ name: 'tracks', t: 14 }); this.sound?.music('assets.music.Jazz'); this.fresh(); }
   get view() { return this.views.at(-1); }
   /** A window comes down over what is there, as the original's planks do. */
   show(name, more = {}) { this.views.push({ name, t: 0, ...more }); this.fresh(); }
@@ -17,8 +17,10 @@ class Menus {
   /** Starts a game behind the "Loading..." curtain. */
   async begin(what) {
     if (this.curtain) return; this.curtain = { t: 0 }; this.stale = true; const shut = new Promise(r => this.curtain.shut = r), curtain = this.curtain; await shut; this.views = [];
-    try { await this.app.play(what); } catch (e) { console.error('play: ' + (e.stack || e)); this.home(); return; } this.canvas.style.background = 'none'; curtain.up = true; curtain.t = 0; curtain.end = () => { this.curtain = null; this.open = false; this.canvas.style.display = 'none'; this.drop(); };
+    try { await this.app.play(what); } catch (e) { console.error('play: ' + (e.stack || e)); this.home(); return; } this.canvas.style.background = 'none'; curtain.up = true; curtain.t = 0; curtain.end = () => { this.curtain = null; if (what.load || what.mode === 3 || this.profile.rank() < Profile.RENTS) return this.shut(); this.over = true; this.app.match.hush(true); this.show('rental'); };
   }
+  /** The field has the screen to itself. */
+  shut() { this.open = this.over = false; this.canvas.style.display = 'none'; this.drop(); }
   start(mode) { const { track } = this.view, { reverse, fast } = this.options; if (track.fee > 0 && !this.profile.enter(track.id)) return; this.begin({ track: track.id, mode, reverse, fast: fast && !track.fee && this.profile.data.fastTrack }); }
   stored() { return this.profile.left() || this.profile.saved(); }
 
@@ -39,7 +41,7 @@ class Menus {
     if (p.sky) l.push({ id: Menus.OPENING, at: [p.sky.x, p.sky.y, k], state: { frame: 281, kids: { monkey_mc: { hide: true }, miniAward: { hide: true }, miniTitle: { hide: true }, moreGames_btn: { hide: true } } }, big: true, cut: [0, 0, w, p.top + 60 * k] });
     for (const q of p.land) l.push({ id: V, at: [q.x + 400 * k, q.y + 300 * k, k], state: { frame: 1, kids: none }, flip: q.flip, land: true, side: q.x, big: true });
     const [ox, oy] = [p.land[0].x + 400 * k, p.land[0].y + 300 * k], put = (name, tap, state) => { const c = this.child(V, name); if (c) l.push(this.button(name, c.id, [ox + c.m[4] / 20 * k, oy + c.m[5] / 20 * k, k * c.m[0]], tap, state)); };
-    put('premiumButton', () => {}); const s = this.child(V, 'specialtyBuildings'), sp = this.profile.data.special, own = this.profile.specialty(); l.push({ id: s.id, at: [ox + s.m[4] / 20 * k, oy + s.m[5] / 20 * k, k], state: { frame: this.label(s.id, own ? own.id : sp.land ? 'EmptyLand' : 'LandForSale') }, key: 'special', tap: () => this.show('special') });
+    put('premiumButton', () => this.show('premium')); const s = this.child(V, 'specialtyBuildings'), sp = this.profile.data.special, own = this.profile.specialty(); l.push({ id: s.id, at: [ox + s.m[4] / 20 * k, oy + s.m[5] / 20 * k, k], state: { frame: this.label(s.id, own ? own.id : sp.land ? 'EmptyLand' : 'LandForSale') }, key: 'special', tap: () => this.show('special') });
     put('shopButton', () => this.show('shop'), { kids: this.without(this.child(V, 'shopButton').id, [4018, 4022]) }); put('coopButton', () => {}); const ch = this.profile.chest(), co = this.opened; put('chest', () => this.openChest(), { kids: { chest_ico: { frame: co ? Math.min(co.last, co.frame) : ch.ready ? 1 : this.label(this.child(4074, 'chest_ico')?.id || 4074, 'open'), kids: { days_txt: { text: 'Days In A Row: ' + ch.days }, multiplier_txt: { text: 'x' + ch.times }, money_mc: co ? { kids: { money_txt: { text: '$' + co.base }, multiplier_txt: { text: 'x' + co.times } } } : { hide: true } } } } }); l.push(this.button('towersButton', Menus.TOWERS, this.under(V, Menus.TOWERS, ox, oy, k), () => this.show('towers'))); put('playButton', () => this.show('kind')); this.corner(l, p); return l;
   }
   /** Children without a name that the original keeps off its stage. */
@@ -86,7 +88,7 @@ class Menus {
   /** The painted picture of a thing: { canvas, x, y } or null until it is there; meanwhile the one shown before stays. */
   picture(e) {
     const k = e.at[2] * this.dpr, m = [k, 0, 0, k * (e.tall || 1), 0, 0]; if (e.turn) { const a = e.turn * Math.PI / 180, c = Math.cos(a) * k, s = Math.sin(a) * k, X = 116, Y = 96; m.splice(0, 6, c, s, -s, c, X * k - (X * c - Y * s), Y * k - (X * s + Y * c)); }
-    const key = `${e.id} ${e.big ? Math.round(e.at[1]) + '-' + (e.land ? '' : Math.round(e.at[0])) : ''} ${m.map(v => v.toFixed(3))} ${JSON.stringify(e.state)}`, had = this.pictures.get(key); if (had) { had.used = this.ticks; return had.canvas ? had : had.empty ? Menus.NOTHING : null; } const p = { used: this.ticks, canvas: null }; this.pictures.set(key, p);
+    if (e.stand) m.splice(0, 4, 0, -k, k, 0); const key = `${e.id} ${e.big ? Math.round(e.at[1]) + '-' + (e.land ? '' : Math.round(e.at[0])) : ''} ${m.map(v => v.toFixed(3))} ${JSON.stringify(e.state)}`, had = this.pictures.get(key); if (had) { had.used = this.ticks; return had.canvas ? had : had.empty ? Menus.NOTHING : null; } const p = { used: this.ticks, canvas: null }; this.pictures.set(key, p);
     const job = { id: e.id, state: e.state, m, one: k }; if (e.big) { job.sheet = true; const x = Math.round(e.at[0] * this.dpr), y = Math.round(e.at[1] * this.dpr), [l, t, w, h] = e.land ? [e.at[0] - 400 * e.at[2], 0, 800 * e.at[2], this.h] : [0, 0, this.w, this.h]; job.see = [Math.floor(l * this.dpr) - x, Math.floor(t * this.dpr) - y, Math.ceil((l + w) * this.dpr) - x, Math.ceil((t + h) * this.dpr) - y]; }
     this.app.brush.ask(job, 1, r => { this.stale = true; if (!r.bitmap) { p.empty = true; return; } p.canvas = Menus.plain(r.bitmap); p.x = r.box[0]; p.y = r.box[1]; p.box = [r.box[0], r.box[1], r.box[2], r.box[3]]; if (e.id === Menus.OPENING) { const d = p.canvas.getContext('2d').getImageData(p.canvas.width >> 1, 2, 1, 1).data; this.sky = `rgb(${d[0]},${d[1]},${d[2]})`; } this.stale = true; }); return null;
   }
@@ -106,15 +108,24 @@ class Menus {
   }
   frame(now) {
     if (!this.open) return; const steps = Math.min(4, Math.floor((now - this.clock) / (1000 / 30))); if (steps > 0) { this.clock = now; this.ticks++; this.step(steps); } if (innerWidth !== this.w || innerHeight !== this.h) this.size(); this.app.brush.take(4); if (!this.stale) return; this.stale = false; this.drawn = this.ticks; const { g, canvas: c } = this;
-    g.setTransform(1, 0, 0, 1, 0, 0); if (this.curtain?.up) g.clearRect(0, 0, c.width, c.height); else { g.fillStyle = this.h > this.w && this.sky || '#64a81e'; g.fillRect(0, 0, c.width, c.height); }
-    for (const v of this.views) { let dy = 0; if (v.t !== undefined) { const s = v.leaving ? Menus.OUT[Math.min(14, v.t)] : Menus.IN[Math.min(14, v.t)]; dy = s / 600 * this.h; g.fillStyle = `rgba(0,0,0,${.25 * (1 - Math.abs(s) / 600)})`; g.fillRect(0, 0, c.width, c.height); } v.whole = this.draw(v, dy); } if (this.curtain) this.drawCurtain(); this.tidy();
+    g.setTransform(1, 0, 0, 1, 0, 0); if (this.curtain?.up || this.over) g.clearRect(0, 0, c.width, c.height); else { g.fillStyle = this.h > this.w && this.sky || '#64a81e'; g.fillRect(0, 0, c.width, c.height); }
+    for (const v of this.views) { let dy = 0; if (v.t !== undefined) { const s = v.leaving ? Menus.OUT[Math.min(14, v.t)] : Menus.IN[Math.min(14, v.t)]; dy = s / 600 * this.h; g.fillStyle = `rgba(0,0,0,${.25 * (1 - Math.abs(s) / 600)})`; g.fillRect(0, 0, c.width, c.height); } v.whole = this.draw(v, dy); } if (this.curtain) this.drawCurtain(); this.tooltip(); this.tidy();
   }
   /** The windows wait above the screen until they are painted, then come down. */
   step(n) {
-    const v = this.view; if (v?.t !== undefined && (v.leaving || v.whole)) { if (v.t < 14) { v.t = Math.min(14, v.t + n); this.stale = true; } else if (v.leaving) { this.views.pop(); this.fresh(); } }
+    const v = this.view; if (v?.t !== undefined && (v.leaving || v.whole)) { if (v.t < 14) { v.t = Math.min(14, v.t + n); this.stale = true; } else if (v.leaving) { this.views.pop(); if (this.over && !this.views.length) { this.shut(); this.app.match.welcome(); return; } this.fresh(); } }
     if (v?.speed) { v.y = Math.max(0, Math.min(v.far, v.y + v.speed * 33 * n)); v.speed *= .9 ** n; if (Math.abs(v.speed) < .02 || v.y <= 0 || v.y >= v.far) v.speed = 0; this.light(); }
     const o = this.opened; if (o) { if (o.frame < o.last) { o.frame = Math.min(o.last, o.frame + n); this.fresh(); } if ((o.wait -= n) <= 0) { this.opened = null; this.fresh(); } }
     const c = this.curtain; if (c) { if (c.t < 14) { if (c.up || c.whole) c.t = Math.min(14, c.t + n); this.stale = true; } else if (c.up) c.end(); else c.shut(); }
+  }
+  /** What a thing under the finger is, in the original's own box, above the finger. */
+  tooltip() {
+    const h = this.held, e = h?.on && h.view === this.view && this.view.items?.find(e => e.key === h.key && e.tip); if (!e) return; const { game } = this.app, text = Array.isArray(e.tip) ? `<font color='#EDE2D5' face='Oetztype'>${e.tip[0]}</font>\n${e.tip[1] || ''}` : e.tip, id = game.id('assets.ui.Tooltip'), label = Board.find(game, id, 'label'), k = 1.15, d = this.dpr;
+    if (this.told?.text !== text || this.told.d !== d) {
+      const t = this.hand ||= Object.assign(Object.create(Painter), { stage: new Stage(game), a: new OffscreenCanvas(16, 16) }), F = Object.assign(t.stage.field(label), { rich: true }), html = `<b>${text}</b>`, l = t.stage.lay(F, html), w = Math.max(...l.lines.map(q => q.w)) / 20 + 17, high = l.h / 20 + 17, o = Math.ceil(4 * k * d);
+      const r = t.piece({ id, state: { frame: 1, kids: { bg: { sx: w / 104, sy: high / 38 }, label: { text: html } } }, m: [k * d, 0, 0, k * d, o, o], one: k * d, w: o + Math.ceil((w + 6) * k * d), h: o + Math.ceil((high + 6) * k * d), wrap: { id: label, html: true, width: (F.box[1] - F.box[0]) / 20 } }); this.told = { text, d, w: w * k, h: high * k, c: r.bitmap && Menus.plain(r.bitmap), x: r.box ? r.box[0] - o : 0, y: r.box ? r.box[1] - o : 0 };
+    }
+    const T = this.told; if (!T.c) return; const [t, r, , l] = this.edges, X = Math.max(l + 6, Math.min(this.w - r - 6 - T.w, h.x - T.w / 2)), above = h.y - T.h - 26, Y = above >= t + 6 ? above : h.y + 34; this.g.drawImage(T.c, Math.round(X * d) + T.x, Math.round(Y * d) + T.y);
   }
   /** The two halves of the original's curtain, stretched to the screen, and its word. */
   drawCurtain() {
@@ -136,7 +147,7 @@ class Menus {
   }
   fingers() {
     const c = this.canvas, on = (n, f) => c.addEventListener(n, e => { e.preventDefault(); f(e); }, { passive: false }); let finger = null, from = null; const place = e => this.view.side ? e.clientX : e.clientY, inside = (z, e) => z && e.clientX >= z[0] && e.clientX <= z[0] + z[2] && e.clientY >= z[1] && e.clientY <= z[1] + z[3];
-    on('pointerdown', e => { if (!e.isPrimary && finger !== null) return; finger = e.pointerId; try { c.setPointerCapture(finger); } catch { } const u = this.view; from = u?.far > 0 && !u.leaving && inside(u.region, e) ? { v: u, p: place(e), y: u.y, on: false, last: place(e), time: e.timeStamp, speed: 0 } : null; if (u) u.speed = 0; const b = this.hit(e.clientX, e.clientY); if (!b) return; if (b.off) { this.sound?.play('assets.sounds.NonSelect'); return; } this.held = { key: b.key, on: true, view: this.view }; this.light(); });
+    on('pointerdown', e => { if (!e.isPrimary && finger !== null) return; finger = e.pointerId; try { c.setPointerCapture(finger); } catch { } const u = this.view; from = u?.far > 0 && !u.leaving && inside(u.region, e) ? { v: u, p: place(e), y: u.y, on: false, last: place(e), time: e.timeStamp, speed: 0 } : null; if (u) u.speed = 0; const b = this.hit(e.clientX, e.clientY); if (!b) return; if (b.off) { this.sound?.play('assets.sounds.NonSelect'); if (!b.tip) return; } this.held = { key: b.key, on: true, view: this.view, x: e.clientX, y: e.clientY }; this.light(); });
     on('pointermove', e => {
       if (e.pointerId !== finger) return; if (from && from.v === this.view) { const p = place(e), dt = e.timeStamp - from.time; if (!from.on && Math.abs(p - from.p) > 8) { from.on = true; from.p = p; if (this.held) { this.held = null; this.light(); } } if (from.on) { from.v.y = Math.max(0, Math.min(from.v.far, from.y - (p - from.p))); if (dt > 0) from.speed = from.speed * .6 + (from.last - p) / dt * .4; from.last = p; from.time = e.timeStamp; this.light(); return; } }
       if (!this.held) return; const over = this.hit(e.clientX, e.clientY)?.key === this.held.key; if (over !== this.held.on) { this.held.on = over; this.light(); } });

@@ -5,7 +5,7 @@ class Profile {
   /** `cards`: names, prices, gates and tracks from the player's file (MatchTables). */
   constructor(cards, storage = Profile.storage()) {
     this.cards = cards; this.storage = storage; this.at = {}; this.failed = false; const d = this.read('progress'), o = this.data = d && typeof d === 'object' && !Array.isArray(d) ? d : {}, num = (n, least = 0) => { if (!(Number.isFinite(o[n]) && o[n] >= least)) o[n] = least; }, set = (n, v) => { if (!o[n] || typeof o[n] !== 'object') o[n] = v; };
-    num('xp'); num('money'); set('towers', {}); set('agents', {}); set('used', {}); set('medals', {}); set('tips', []); set('special', { land: false, active: -1, levels: {} }); for (const n of ['sound', 'music', 'tipsOn']) if (typeof o[n] !== 'boolean') o[n] = true; o.fastTrack = !!o.fastTrack;
+    num('xp'); num('money'); set('towers', {}); set('agents', {}); set('used', {}); set('medals', {}); set('tips', []); set('extras', {}); set('special', { land: false, active: -1, levels: {} }); for (const n of ['sound', 'music', 'tipsOn']) if (typeof o[n] !== 'boolean') o[n] = true; o.fastTrack = !!o.fastTrack;
     this.game = null; this.lastRank = this.rank();
   }
   static storage() { try { return window.localStorage; } catch { return null; } }
@@ -83,8 +83,20 @@ class Profile {
   activate(i) { this.data.special.active = i; this.save(); }
   /** { id: the tower's, index, tier } or null. */
   specialty() { const { active: i } = this.data.special, d = this.cards.specialties?.[i], tier = this.specialLevel(i); return d && tier ? { id: d.tower, index: i, tier } : null; }
-  /** Bought with real money only in the original: nobody has them here. */
-  premiums() { return []; }
+
+  // ---- extras: bought with real money in the original, here with monkey money at its own rate (10 coins were 200 monkey money) ----
+  /** The lasting ones, without the pack. */
+  extraIds() { return (this.cards.extras || []).map(e => e.id).filter(id => id !== Profile.PACK); }
+  hasExtra(id) { return id in this.data.extras; }
+  extraOn(id) { return this.data.extras[id] === true; }
+  /** Everything at once never costs more than what is still missing. */
+  extraPrice(id) { const cost = id => (this.cards.extras.find(e => e.id === id)?.coins || 0) * Profile.COIN; return id === Profile.PACK ? Math.min(cost(id), this.extraIds().filter(id => !this.hasExtra(id)).reduce((n, id) => n + cost(id), 0)) : cost(id); }
+  buyExtra(id) { const l = (id === Profile.PACK ? this.extraIds() : [id]).filter(id => !this.hasExtra(id)), price = this.extraPrice(id); if (!l.length || !(price > 0) || !this.pay(price)) return false; for (const n of l) this.data.extras[n] = true; this.save(); return true; }
+  switchExtra(id) { if (this.hasExtra(id)) { this.data.extras[id] = !this.data.extras[id]; this.save(); } }
+  /** Those switched on. */
+  premiums() { return this.extraIds().filter(id => this.extraOn(id)); }
+  /** For one game: true if paid. */
+  rent(id) { const e = this.cards.extras.find(e => e.id === id); if (!e?.rent || !this.pay(e.rent)) return false; this.save(); return true; }
 
   // ---- switches ----
   get sound() { return this.data.sound; } set sound(v) { this.data.sound = !!v; }
@@ -113,7 +125,7 @@ class Profile {
   }
   save() { return this.put('progress', this.data); }
 }
-Profile.ROUNDS = [50, 65, 85]; Profile.TIMES = [0, 1, 2, 3, 3, 4, 4, 5]; Profile.LAND = 250; Profile.FAST = 3000;
+Profile.ROUNDS = [50, 65, 85]; Profile.TIMES = [0, 1, 2, 3, 3, 4, 4, 5]; Profile.LAND = 250; Profile.FAST = 3000; Profile.COIN = 20; Profile.PACK = 'MegaMonkeyEverythingPack'; Profile.RENTS = 10;
 Profile.AGENTS = { TribalTurtle: 85, BloonsdayDevice: 250, Meerkat: 60, BloonberryBush: 50, Beekeeper: 120, AngrySquirrel: 60, SuperMonkeyStorm: 50, PortableLake: 40, Pontoon: 40 };
 /** Experience at which each rank ends. */
 Profile.GATES = [0, 10, 100, 200, 400, 800, 1200, 1600, 2200, 3500, 5000, 7500, 12000, 18000, 25000, 35000, 50000, 70000, 95000, 125000, 155000, 195000, 240000, 285000, 335000, 390000, 450000, 500000, 550000, 600000, 700000, 800000, 900000, 1000000, 1100000, 1200000, 1300000, 1400000, 1500000, 1620000, 1760000, 1920000, 2100000, 2300000, 2520000, 2750000, 3000000, 3300000, 3600000, 3900000, 4200000, 4500000, 5000000, 5500000, 6000000, 6500000, 7000000, 7500000, 8100000, 8800000, 9500000, 10300000, 11000000, 12000000, 13000000, 14500000, 16500000, 19000000, 24000000, 30000000, 37500000, 45000000, 55000000, 65000000, 80000000, 100000000, 120000000, 140000000, 160000000, 180000000, 200000000, 230000000, 260000000, 290000000, 320000000, 350000000, 390000000, 440000000, 490000000, 550000000, 600000000, 650000000, 700000000, 750000000, 800000000, 850000000, 900000000, 950000000, 1000000000, 1100000000, 1200000000, 1300000000, 1400000000, 1500000000, 1600000000, 1700000000, 1800000000, 1900000000, 2000000000, 2100000000, 2200000000, 2400000000, 2600000000, 2800000000, 3000000000, 3200000000, 3400000000, 3600000000, 3800000000, 4000000000, 4300000000, 4600000000, 4900000000, 5200000000, 5500000000, 5900000000, 6300000000, 6700000000, 7100000000, 7500000000, 8000000000, 8500000000, 9000000000, 9500000000, 10000000000, 11000000000, 12000000000, 13000000000, 14000000000, 15000000000, 16000000000, 17000000000, 18000000000, 19000000000, 20000000000, 21000000000, 22000000000, 23000000000, 24000000000, 25000000000, 26000000000, 27000000000, 28000000000, 29000000000, 30000000000, 31000000000, 32000000000, 33000000000, 34000000000, 35000000000, 36000000000, 37000000000, 38000000000, 39000000000, 40000000000, 41000000000, 42000000000, 43000000000, 44000000000, 45000000000, 46000000000, 47000000000, 48000000000, 49000000000, 50000000000, 51000000000, 52000000000, 53000000000, 54000000000, 55000000000, 56000000000, 57000000000, 58000000000, 59000000000, 60000000000, 61000000000, 62000000000, 63000000000, 64000000000, 65000000000, 66000000000, 67000000000, 68000000000, 69000000000, 70000000000, 71000000000, 75000000000, 80000000000, 90000000000, 150000000000];

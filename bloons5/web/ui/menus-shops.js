@@ -1,5 +1,5 @@
 // The three places in the village where the player spends and looks things up: special agents, towers with their upgrades, specialty buildings (gui.mainMenu.Shop, MyTowers, SpecialtyPanel). Adds its screens to web/ui/menus.js.
-// Lists follow the finger instead of the original's small arrows. What cost real money lights up and does nothing.
+// Lists follow the finger instead of the original's small arrows. What cost real money is paid for with monkey money here (gui.mainMenu.PremiumShop), and so is what can be hired for one game (gui.ingame.PremiumRentalScreen).
 'use strict';
 Object.assign(MenusLayout, {
   /** Agents: two columns with what the player has below; sideways three, with it beside them. */
@@ -9,6 +9,8 @@ Object.assign(MenusLayout, {
   },
   /** Buildings: one column, sideways two. */
   special(w, h, [t, r, b, l]) { const up = h > w, L = up ? 8 : Math.max(l, 12), R = up ? 8 : Math.max(r, 12), y = t + (up ? 84 : 50), W = w - L - R, cols = up ? 1 : 2, k = (W - 12) / cols / 636; return { title: [up ? (w - 60) / 2 : w / 2, t + (up ? 8 : 8), up ? .72 : .74], close: [w - R - (up ? 48 : 42), t + (up ? 14 : 3), up ? .95 : .7], money: up ? [14, t + 52, .8] : [L, t + 14, .8], box: [L, y, W, h - y - Math.max(6, b - 12)], cols, k, step: [(W - 6) / cols, 154 * k], first: [L + 8, y + 8] }; },
+  /** Extras: two columns, sideways three. */
+  premium(w, h, [t, r, b, l]) { const up = h > w, L = up ? 8 : Math.max(l, 12), R = up ? 8 : Math.max(r, 12), y = t + (up ? 98 : 56), W = w - L - R, cols = up ? 2 : 3, k = (W - 14) / (cols * 224); return { title: [w / 2 + (up ? 8 : 0), t + (up ? -24 : -30), up ? .62 : .7], close: [w - R - (up ? 48 : 42), t + (up ? 14 : 6), up ? .95 : .7], shop: up ? [L + 12, t + 66, .95] : [L + 8, t + 40, .6], money: up ? [w / 2 - 52, t + 60, .8] : [L + 62, t + 14, .8], box: [L, y, W, h - y - Math.max(6, b - 12)], cols, k, step: [224 * k, 112 * k], first: [L + 8, y + 9] }; },
 });
 Object.assign(Menus.prototype, {
   /** Planks over the whole screen, a title, and the way out: the frame of these screens. */
@@ -23,6 +25,32 @@ Object.assign(Menus.prototype, {
     all.forEach((a, i) => { const card = this.app.cards.agents.find(c => c.id === a.id), pic = this.app.game.id('assets.detailView.' + (a.pro ? 'Pro' : '') + Menus.DETAIL[a.id]); l.push(this.button('agent' + i, 4529, [p.first[0] + i % p.cols * p.step[0], p.first[1] + Math.floor(i / p.cols) * p.step[1] + dy, p.k], () => { if (pr.buyAgent(a.id)) this.bought(); }, { kids: { progress_mc: { kids: { bar_mc: { sx: Math.max(.001, Math.min(1, a.used / a.proAt)) } } }, cost_txt: { text: '$' + a.price }, name_txt: { text: card?.label || a.id }, proStatus_txt: { text: a.pro ? 'Pro Unlocked' : `Pro: ${a.used}/${a.proAt}` }, holder_mc: { more: pic ? [{ id: pic, state: { frame: 1 } }] : [] }, new_mc: { hide: true } } }, false, { roll: true, box: [0, 0, 248, 145], tip: [card?.label + (a.pro ? ' Pro' : ''), a.pro ? card?.pro?.about : card?.about] })); });
     l.push({ id: 4508, at: p.mine, state: {}, flush: true }, this.cash(p.money)); const have = all.filter(a => a.count > 0), s = p.slots; for (let i = 0; i < 9; i++) { const a = have[i], card = a && this.app.cards.agents.find(c => c.id === a.id), pic = a && (a.pro ? card.pro.pic : card.pic); l.push({ id: 6552, at: [s.x + i % s.cols * 52 * s.k, s.y + Math.floor(i / s.cols) * 56 * s.k, s.k], state: { frame: 1, kids: { qty_txt: a ? { text: String(a.count) } : { hide: true }, holder_mc: { more: pic ? [{ id: pic, state: { frame: 1 } }] : [] } } } }); }
     return l;
+  },
+
+  inPremium(v) {
+    const P = 4606, B = 6525, p = MenusLayout.premium(this.w, this.h, this.edges), pr = this.profile, gone = { hide: true }, l = this.walls(P, p), all = this.app.cards.extras.filter(e => e.id !== Profile.PACK || pr.extraPrice(e.id) > 0), dy = this.roll(v, p.box, Math.ceil(all.length / p.cols) * p.step[1] + 16); l[1].state = this.bare(P, { 1: gone, 33: gone, 34: gone, 52: gone }); l.push({ rect: p.box }, this.cash(p.money), this.button('shop_btn', 4592, p.shop, () => { this.views.pop(); this.show('shop'); }));
+    all.forEach((e, i) => {
+      const key = 'extra' + i, own = pr.hasExtra(e.id), cost = pr.extraPrice(e.id), off = !own && pr.money < cost, lit = this.held?.key === key && this.held.on; l.push({ key, id: B, at: [p.first[0] + i % p.cols * p.step[0], p.first[1] + Math.floor(i / p.cols) * p.step[1] + dy, p.k], off, roll: true, box: [0, 0, 218, 104], tip: e.about, tap: () => { if (own) { pr.switchExtra(e.id); this.fresh(); } else this.show('ask', { text: `Purchase ${e.label} for $${cost} Monkey Money?`, yes: () => { if (pr.buyExtra(e.id)) this.bought(); } }); },
+        state: { frame: this.label(B, !own ? 'NotPurchased' : pr.extraOn(e.id) ? 'On' : 'Off'), more: own ? [] : [{ id: 5705, m: [1, 0, 0, 1, 90, 67], state: { frame: 1 }, depth: 6 }], kids: { name_txt: { text: e.label }, holder_mc: { more: [{ id: e.pic, state: { frame: 1 } }] }, buyCost_txt: own ? gone : { text: '$' + cost, x: 93 }, '^L': gone, crossOut_mc: gone, discount_txt: gone, '5-': gone, button_mc: { frame: this.label(6521, off ? 'Invalid' : lit ? 'Over' : 'Out') } } } });
+    }); return l;
+  },
+
+  /** Over the field before a game begins: what may be hired for it. The rules get it at once, so that a closed app loses nothing that was paid for. */
+  rentalBoard() { return MenusLayout.board(this.w, this.h, this.edges, [34, 14, 684, 508], 1.15); },
+  inRental(v) {
+    const P = 6130, M = 6119, at = this.rentalBoard(), [x, y, k] = at, pr = this.profile, m = this.app.match, gone = { hide: true }, l = [{ id: P, at, big: true, wall: true, state: this.bare(P, { money_txt: { text: '$' + pr.money } }) }], all = this.app.cards.extras.filter(e => e.rent), box = v.region = [x + 65 * k, y + 111.5 * k, 527 * k, 324 * k], high = (all.length / 2 * 107 + 14) * k; v.far = Math.max(0, high - box[3]); v.y = Math.min(v.y || 0, v.far);
+    all.forEach((e, i) => {
+      const key = 'rent' + i, own = pr.hasExtra(e.id), hired = m.hired.has(e.id), off = !own && !hired && pr.money < e.rent, lit = this.held?.key === key && this.held.on; l.push({ key, id: M, at: [x + (85 + i % 2 * 273 - 6) * k, y + (121 + Math.floor(i / 2) * 107) * k - v.y, k], off, roll: true, box: [0, 0, 218, 100], tip: e.rentAbout, tap: () => { if (own) { pr.switchExtra(e.id); m.anew(); this.fresh(); } else if (!hired) { this.views.push({ name: 'hire', item: e }); this.fresh(); } },
+        state: { frame: this.label(M, own ? 'Purchased' : off ? 'Invalid' : 'Unpurchased'), kids: { name_txt: { text: e.label }, holder_mc: { more: [{ id: e.pic, state: { frame: 1 } }] }, cost_txt: own ? gone : { text: '$' + e.rent }, checkBox_mc: { frame: this.label(6103, hired || pr.extraOn(e.id) ? 'Checked' : 'Unchecked') }, button_mc: { frame: this.label(6116, lit ? 'Over' : 'Out') } } } });
+    });
+    const go = n => { v.y = Math.max(0, Math.min(v.far, v.y + n * k)); }, bar = this.child(P, 'scrollBarBack'), thumb = this.child(P, 'scrollBar'), X = x + bar.m[4] / 20 * k, Y = y + bar.m[5] / 20 * k, full = 250, part = Math.min(1, box[3] / high); l.push({ id: bar.id, at: [X, Y, k], state: { frame: 1 } }, { id: thumb.id, at: [X, Y + v.y / high * full * k, k], tall: part * full / 115, state: { frame: 1 } });
+    for (const [n, d] of [['up_mc', -107], ['down_mc', 107]]) { const c = this.child(P, n); l.push({ ...this.button(n, c.id, [x + c.m[4] / 20 * k, y + c.m[5] / 20 * k, k], () => go(d)), stand: true, roomy: 8 }); }
+    l.push(this.inside(P, 'continue_btn', at, () => this.back(), {}, false, { roomy: 8 }), this.inside(P, 'close_btn', at, () => this.back(), {}, false, { roomy: 8 })); return l;
+  },
+  /** The question over it. */
+  inHire(v) {
+    const P = 6129, c = this.child(6130, 'rentalConfirm_mc'), [x, y, k] = this.rentalBoard(), at = [x + c.m[4] / 20 * k, y + c.m[5] / 20 * k, k], shut = () => { this.views.pop(); this.fresh(); };
+    return [{ id: P, at, state: this.bare(P, { money_mc: {}, cost_txt: { text: '$' + v.item.rent } }) }, this.inside(P, 'yes_btn', at, () => { shut(); if (this.profile.rent(v.item.id)) { this.app.match.hire(v.item.id); this.bought(); } }), this.inside(P, 'no_btn', at, shut)];
   },
 
   inTowers(v) {

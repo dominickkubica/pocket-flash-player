@@ -6,7 +6,7 @@
   /** Heights of the bloons' pictures as measured in a recording of the original (sim/tools/heights.js): [type][regrow][frame]. */
   const HEIGHTS = [[[30],[38]],[[32],[38]],[[36],[38]],[[40],[38]],[[42],[38]],[[24],[38]],[[24],[38]],[[37],[38]],[[36],[38]],[[43],[38]],[[42,42,42,42,42],[38,38,38,38,38]],[[74,74,85,74],[38]],[[114,113,113,113],[38]],[[126,125,127,124],[38]]];
   /** To be raised when anything in the answer changes, so that a kept one is made anew. */
-  const VERSION = 3;
+  const VERSION = 4;
   function work(bytes) {
     const { A, T, Swf, Outline, core } = node ? { A: require('../../tools/tables-avm.js'), T: require('../../tools/tables.js'), Swf: require('../swf.js'), Outline: require('../outline.js'), core: require('../../sim/tools/core-tables.js') } : { A: root.TablesAvm, T: root.TowerTables, Swf: root.Swf || Swf_(), Outline: root.Outline || Outline_(), core: root.coreTables };
     const list = A.tags(bytes.subarray(8)), vm = new A.Machine(list, {}); vm.cls('Main').st.set('instance', new A.Obj(vm.root)); const { tables, tracks } = core({ game: Swf.open(bytes), vm, Outline, heights: HEIGHTS });
@@ -29,8 +29,10 @@
     }
     /* The menus' and the profile's part: what each rank brings, uses until an agent is a pro, specialty buildings. */ const uo = vm.make(vm.cls('profile.UnlockFactory'), []), uf = Array.from({ length: 60 }, (_, i) => vm.call(vm.get(uo, 'get'), uo, [i + 2])).map(u => u && ({ tower: get(u, 'tower'), max: get(u, 'maxTierUpgrades'), title: get(u, 'title'), about: get(u, 'description'), pic: pic(get(u, 'thumb')) })), unlocks = Object.fromEntries(uf.map((u, i) => [i + 2, u]).filter(e => e[1])), hats = r.specialties.p.get('specialtiesContainer').map(s => ({ id: get(s, 'id'), tower: get(s, 'towerID'), label: get(s, 'label'), tiers: all(get(s, 'tiers')).map(t => ({ cost: get(t, 'purchaseCost'), about: get(t, 'description') })), against: get(get(s, 'opposite'), 'description') }));
     const agent = c => c && ({ id: get(c, 'id'), label: get(c, 'label'), about: get(c, 'description'), pic: pic(get(c, 'thumb')), tower: get(c, 'tower') ? def(get(c, 'tower')) : null });
-    return { menu, ups, forms, agents: r.consumables.p.get('allConsumables').map(c => ({ ...agent(c), pro: agent(get(get(c, 'pro'), 'def')), proAt: get(get(c, 'pro'), 'unlockUseThreashold') || 0 })), unlocks, specialties: hats, premiums: r.premiums.p.get('premiums').map(p => ({ id: get(p, 'id') })), tracks };
+    return { menu, ups, forms, agents: r.consumables.p.get('allConsumables').map(c => ({ ...agent(c), pro: agent(get(get(c, 'pro'), 'def')), proAt: get(get(c, 'pro'), 'unlockUseThreashold') || 0 })), unlocks, specialties: hats, premiums: r.premiums.p.get('premiums').map(p => ({ id: get(p, 'id') })), extras: extras(vm, get, pic), tracks };
   }
+  /** What cost real money (premium.PremiumSaleFactory): lasting extras and the pack of all of them. `coins`: its price then, `rent`: monkey money for one game, 0 = not for rent. Bundles of monkey money and ranks are left out. */
+  function extras(vm, get, pic) { return Array.from(get(vm.make(vm.cls('premium.PremiumSaleFactory'), []), 'premiumItems')).filter(d => !/Money|NextRank/.test(get(d, 'id'))).map(d => ({ id: get(d, 'id'), label: get(d, 'name'), about: get(d, 'description'), pic: pic(get(d, 'thumb')), coins: get(d, 'price'), rent: get(d, 'isInGameRental') ? get(d, 'rentalPrice') : 0, rentAbout: get(d, 'rentalDescription') || '' })); }
   if (node) { module.exports = { work, VERSION }; return; }
   if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
     importScripts('../swf.js', '../outline.js', '../../tools/tables-avm.js', '../../tools/tables.js', '../../sim/tools/core-tables.js'); const own = new Function('return [Swf,Outline]')(); root.Swf_ = () => own[0]; root.Outline_ = () => own[1];

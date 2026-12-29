@@ -14,12 +14,17 @@ class Match {
   /** `{track, mode, reverse, fast}` or `{load: numbers}`. Done when the field can be seen. */
   play(o) {
     this.begun = this.parts = 0;
-    const hat = this.app.profile?.specialty?.(); this.x.specialty(hat ? hat.index : -1, hat ? hat.tier : 0);
+    for (const e of this.cards.extras || []) this.x.premium(this.r.name(e.id), +!!this.app.profile?.extraOn?.(e.id)); this.hired = new Set(); const hat = this.app.profile?.specialty?.(); this.x.specialty(hat ? hat.index : -1, hat ? hat.tier : 0);
     if (o.load) { if (!this.r.load(o.load)) return Promise.reject(Error('this game cannot be loaded')); this.what = { track: this.cards.tracks[o.load[1]].id, mode: o.load[2], reverse: !!o.load[3], fast: !!o.load[4] }; }
-    else { const n = this.cards.tracks.findIndex(t => t.id === o.track); if (n < 0) return Promise.reject(Error('no track ' + o.track)); this.what = { track: o.track, mode: o.mode | 0, reverse: !!o.reverse, fast: !!o.fast }; this.x.start(n, this.what.mode, +this.what.reverse, +this.what.fast, 1 + Math.floor(Math.random() * 2147483645)); }
+    else { const n = this.cards.tracks.findIndex(t => t.id === o.track); if (n < 0) return Promise.reject(Error('no track ' + o.track)); this.what = { track: o.track, mode: o.mode | 0, reverse: !!o.reverse, fast: !!o.fast }; this.new = [n, this.what.mode, +this.what.reverse, +this.what.fast, 1 + Math.floor(Math.random() * 2147483645)]; this.x.start(...this.new); }
     this.settle(); this.say(o.load ? this.cards.back + this.x.wave() : this.cards.welcome[this.what.mode]); const parts = Maps.parts(this.game, this.game.id(this.cards.tracks.find(t => t.id === this.what.track).map)); this.app.profile?.begin?.({ ...this.what, ...o.load && { load: true } }); const tune = this.cards.tracks.find(t => t.id === this.what.track).music; if (tune) this.app.sound?.music?.(tune);
     return new Promise(done => { this.opening = done; this.art ||= this.newArt(this.scale()); this.field ||= new Field(this.game, this.pen, this.art); const turn = this.turn = {}; this.mapped = false; this.art.map(parts, () => { if (this.turn === turn) this.mapped = true; }); this.prepare(); this.warm(); });
   }
+  /** An extra for this game only, paid for before its first round. */
+  hire(id) { this.finish(); this.hired.add(id); this.x.rent(this.r.name(id)); this.step(true); this.kept(); }
+  /** An extra was switched before the first round: the game begins anew, for its money may be another. */
+  anew() { this.finish(); for (const e of this.cards.extras) this.x.premium(this.r.name(e.id), +this.app.profile.extraOn(e.id)); this.x.start(...this.new); for (const id of this.hired) this.x.rent(this.r.name(id)); this.step(true); this.kept(); }
+  welcome() { this.say(this.cards.welcome[this.what.mode]); }
   /** Sandbox can send everything at once. */
   prepare() { for (const n of ['EntryMarker', 'Burst', 'tower.MortarReticle']) this.art.keep(this.game.id('assets.' + n)); this.field.prepare(this.what.mode === 3 ? undefined : this.x.wave()); }
   /** Has drawn what towers will show and shoot, before they do: in the original it is there at once. `one`: a place in the list or a name of the menu, else all that stand. */
@@ -59,7 +64,7 @@ class Match {
   towers() { const l = []; for (let i = 0; this.x.unsold(i) >= 0; i++) l.push(this.r.tower(i)); return l; }
   /** The text at the bottom of the field: it comes in 11 steps, stays for 11 seconds and goes again. */
   say(text) { this.said = text ? { text, at: 1 } : null; this.stale = true; }
-  hush() { if (this.said && this.said.at < 330) this.said.at = 330; }
+  hush(now) { if (now) this.said = null; if (this.said && this.said.at < 330) this.said.at = 330; }
   /** What the original explains when it comes for the first time (1..11 as in its TipEvent). */
   firsts() {
     if ((this.known ||= new Set()).size > 10) return; const f = this.rows, see = n => { if (!this.known.has(n)) this.explain(n); }; for (let i = 0, o = 0; i < this.count; i++, o += 12) { if (f[o]) continue; const k = f[o + 1], b = f[o + 8]; if (k === 5) see(1); if (k === 7) see(2); if (b & 1) see(3); if (b & 2) see(4); if (k === 10) see(5); if (k === 11) see(6); if (k === 13) see(7); }
