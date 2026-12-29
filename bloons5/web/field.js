@@ -5,10 +5,10 @@ class Field {
     this.game = game; this.pen = pen; this.art = art; this.props = 0; this.turns = new Map(); this.chosen = 0; this.ring = null; const id = n => { const i = game.id(n); if (i === undefined) throw Error('no clip ' + n); return i; }, all = l => l.map(n => id('assets.bloons.' + n)), kinds = Field.KINDS;
     this.body = [...all(kinds), id('assets.bloon.Moab'), id('assets.bloon.Bfb'), id('assets.bloon.BossBlimp')]; this.regen = all(kinds.map(n => n + 'Regen')); this.over = { camo: id('assets.CamoEffect'), ice: id('assets.IceEffect'), glue: id('assets.GlueEffect'), dissolver: id('assets.DissolverEffect'), burn: id('assets.BurnEffect'), stun: id('assets.effects.Stun') };
     this.prop = ['Moab', 'Bfb', 'BossBlimp'].map(n => { const i = id('assets.bloon.' + n + 'Props'); return { id: i, runs: ['1', '2', '3', '4'].map(l => this.run(i, l)) }; }); const names = [...kinds.map(n => n.toLowerCase()), 'regen']; this.burn = names.map(n => this.run(this.over.burn, n)); this.stun = names.map(n => this.run(this.over.stun, n)); this.sizes = this.body.map(i => art.frames(i));
-    for (const i of game.names.values()) { const b = game.part(i)?.frames && game.part(i).frames.length > 1 && Field.wide(game, i); if (b) Art.PLAIN.add(i); }
+    for (const i of game.names.values()) { const b = game.part(i)?.frames && game.part(i).frames.length > 1 && Field.wide(game, i); if (b) { Art.PLAIN.add(i); if (b === 2) Art.LOOSE.add(i); } }
   }
-  /** Clips that fill the field (storms, rain). */
-  static wide(game, id) { const n = [...game.names].find(e => e[1] === id)[0]; return /FullScreen|Fullscreen|SnowStorm|GlueGunnerRain|ArtillaryRain|NuclearBlast/.test(n); }
+  /** 1: clips that fill the field (storms, rain); 2: as large, but around a tower. */
+  static wide(game, id) { const n = [...game.names].find(e => e[1] === id)[0]; return /FullScreen|Fullscreen|SnowStorm|GlueGunnerRain|ArtillaryRain|NuclearBlast/.test(n) ? 1 : /effects\.(MonkeyGod|TackTowerSpiral)$/.test(n) ? 2 : 0; }
   /** The frames under a label of the original: a frame has the label that came last. [first, count] from 0. */
   run(id, label) { const p = this.game.part(id), at = p.labels[label]; if (at === undefined) return [0, 0]; let end = p.frames.length + 1; for (const l in p.labels) if (p.labels[l] > at && p.labels[l] < end) end = p.labels[l]; return [at - 1, end - at]; }
   /** What a bloon can look like, before it is needed: the blimps some rounds before their first (46, 60 and 85 in the original), as their pictures are large. `wave`: from 0, or none for all. */

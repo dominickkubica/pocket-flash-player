@@ -19,6 +19,8 @@ class MatchRules {
   /** What the pictures draw now: [list, first number, rows]. */
   rows() { const p = this.x.draw_ptr() >> 2; this.view(); return [this.f32, p, this.x.draw_count()]; }
   news() { const p = this.x.news_ptr() >> 2; this.view(); return Array.from(this.u32.subarray(p, p + this.x.news_count())); }
+  /** Money that was collected since the last time: [[x, y, amount]]. */
+  shown() { const n = this.x.shown_count(); if (!n) return []; const f = new Float64Array(this.x.memory.buffer, this.x.shown_ptr(), n * 3), l = []; for (let i = 0; i < n; i++) l.push([f[i * 3], f[i * 3 + 1], f[i * 3 + 2]]); this.x.shown_clear(); return l; }
   sounds() { const p = this.x.sounds_ptr() >> 2; this.view(); return Array.from(this.u32.subarray(p, p + this.x.sounds_count())); }
   /** Everything about the tower at place `i` of the list, see acts.rs `act_info`. */
   tower(i) {

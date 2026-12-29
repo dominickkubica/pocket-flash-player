@@ -25,9 +25,9 @@ const Painter = {
     let p = 1, q = 7; for (let j = u; j <= o; j++) for (let i = j * w + l, n = j * w + r; i <= n; i++) { p = Math.imul(p ^ d[i], 16777619); p ^= p >>> 15; q = Math.imul(q + d[i], 0x5bd1e995); q ^= q >>> 13; } return { x: l, y: u, w: r - l + 1, h: o - u + 1, sum: `${r - l} ${o - u} ${p} ${q}` };
   },
   /** For the atlas: only what is really covered. Box in pixels around the thing's own zero, with the empty edge. */
-  picture({ id, state, m, tint, one, see, thrift, split, sparse }) {
-    const { stage, a } = this, b = stage.bounds(id, state, m, true); if (b && see) { b[0] = Math.max(b[0], 0); b[1] = Math.max(b[1], 0); b[2] = Math.min(b[2], see[0]); b[3] = Math.min(b[3], see[1]); } if (!b || !(b[2] > b[0]) || !(b[3] > b[1])) return {}; const x = Math.floor(b[0]) - 1, y = Math.floor(b[1]) - 1, w = Math.min(2000, Math.ceil(b[2]) + 1 - x), h = Math.min(2000, Math.ceil(b[3]) + 1 - y);
-    a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - x, m[5] - y], tint, one); const k = this.covered(g, w, h); if (!k) return {}; if (sparse) { const l = this.islands(g, w, k); if (l) return { tiles: l.map(q => { const t = this.cut(a, q[0], q[1], q[2], q[3], 1), d = new Uint32Array(t.data.buffer); let p = 1, u = 7; for (let i = 0; i < d.length; i++) { p = Math.imul(p ^ d[i], 16777619); p ^= p >>> 15; u = Math.imul(u + d[i], 0x5bd1e995); u ^= u >>> 13; } t.box = [x + q[0] - 1, y + q[1] - 1, q[2] + 2, q[3] + 2]; t.sum = `${q[2]} ${q[3]} ${p} ${u} part`; return t; }) }; } if (split && k.w * k.h > 1.5e4) { const l = this.split(a, k.x, k.y, k.x + k.w, k.y + k.h); for (const t of l) { t.box[0] += x; t.box[1] += y; } return { tiles: l }; } const o = { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 1), box: [x + k.x - 1, y + k.y - 1, k.w + 2, k.h + 2], sum: k.sum }; if (!thrift) return o;
+  picture({ id, state, m, tint, one, see, thrift, split, sparse, reach, off }) {
+    const { stage, a } = this, b = stage.bounds(id, state, m, true); if (b && see) { b[0] = Math.max(b[0], 0); b[1] = Math.max(b[1], 0); b[2] = Math.min(b[2], see[0]); b[3] = Math.min(b[3], see[1]); } if (!b || !(b[2] > b[0]) || !(b[3] > b[1])) return {}; const x = Math.floor(b[0]) - 1, y = Math.floor(b[1]) - 1, most = see ? 4096 : 2000, W = Math.ceil(b[2]) + 1 - x, H = Math.ceil(b[3]) + 1 - y, w = Math.min(most, W), h = Math.min(most, H); if (reach && !see && (W > most || H > most)) return this.parts({ id, state, m, tint, one, reach, off }, x, y, W, H);
+    a.width = w; a.height = h; const g = a.getContext('2d', { willReadFrequently: true }); stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - x, m[5] - y], tint, one); const k = this.covered(g, w, h); if (!k) return {}; if (sparse) { const l = this.islands(g, w, k); if (l) return { tiles: l.map(q => { const t = this.cut(a, q[0], q[1], q[2], q[3], 1), d = new Uint32Array(t.data.buffer); let p = 1, u = 7; for (let i = 0; i < d.length; i++) { p = Math.imul(p ^ d[i], 16777619); p ^= p >>> 15; u = Math.imul(u + d[i], 0x5bd1e995); u ^= u >>> 13; } t.box = [x + q[0] - 1, y + q[1] - 1, q[2] + 2, q[3] + 2]; t.sum = `${q[2]} ${q[3]} ${p} ${u} part`; return t; }) }; } if (split && k.w * k.h > 1.5e4) { const l = this.split(a, k.x, k.y, k.x + k.w, k.y + k.h, off); for (const t of l) { t.box[0] += x; t.box[1] += y; t.within = true; } return { tiles: l }; } const o = { bitmap: this.cut(a, k.x, k.y, k.w, k.h, 1), box: [x + k.x - 1, y + k.y - 1, k.w + 2, k.h + 2], sum: k.sum }; if (!thrift) return o;
     for (const f of [8, 4, 2]) { /* With an empty edge at the coarse size, and a whole number of coarse pixels. */ if (k.w < f * 4 || k.h < f * 4) continue; const W = Math.ceil(k.w / f) * f, H = Math.ceil(k.h / f) * f, t = this.coarser(this.cut(a, k.x, k.y, W, H, f), f); if (t) return { bitmap: t, box: [x + k.x - f, y + k.y - f, W + 2 * f, H + 2 * f], sum: k.sum + '/' + f }; } return o;
   },
   /**
@@ -65,18 +65,18 @@ const Painter = {
    * How a moving part of a map is best kept: {looks, frames} when its frames are made of few pictures that move, turn or fade ({id, state, m, one, res, see} each; a frame is a list of look, x, y, a, b, c, d, opacity in units of the stage), or {} when whole frames take less room.
    * `film`: the clip, `m` where it stands, in pixels; `fine`: how much finer things are kept that move. `local` in the answer: it is small, and everything counts from its own zero, so that all of its kind on the map share it.
    */
-  film({ film: id, m, w, h, one, fine, alone: single }) {
+  film({ film: id, m, w, h, one, fine, alone: single, loose, reach: far }) {
     const { stage, game } = this, all = game.part(id).frames, looks = new Map(), frames = [], at = v => Math.max(0, v), seen = new Set(), size = l => Math.max(Math.hypot(l[0], l[1]), Math.hypot(l[2], l[3])), content = l => JSON.stringify(l.map(c => [c.id, c.m, c.colours, c.effects, c.ratio, c.clip]));
     const only = (l, on, f, own) => { const kids = {}; for (const c of l) if (!on.includes(c)) kids[c.depth] = { hide: true }; else if (own) kids[c.depth] = { alpha: 1 }; return { frame: f, kids }; };
     /* What a mask cuts away does not count. */ const reach = (n, m) => { const l = all[n]; let past = 0; return l.length && l.every(c => c.clip ? (past = Math.max(past, c.clip), true) : c.depth <= past) ? stage.visible(id, { frame: n + 1 }, m) : stage.bounds(id, { frame: n + 1 }, m, true); };
     let box = null, whole = 0, local = false, blend = false; for (let n = 0; n < all.length; n++) box = Stage.join(box, reach(n, m)); if (!box) return { looks: [], frames: all.map(() => []) };
-    if (!single && box[2] - box[0] < 1900 && box[3] - box[1] < 1900 && (box[2] - box[0]) * (box[3] - box[1]) < w * h * .4) { local = true; m = [m[0], m[1], m[2], m[3], 0, 0]; } const see = local ? null : [w, h], area = b => !b ? 0 : local ? (b[2] - b[0]) * (b[3] - b[1]) : at(Math.min(w, b[2]) - at(b[0])) * at(Math.min(h, b[3]) - at(b[1]));
+    if (loose || !single && box[2] - box[0] < 1900 && box[3] - box[1] < 1900 && (box[2] - box[0]) * (box[3] - box[1]) < w * h * .4) { local = true; m = [m[0], m[1], m[2], m[3], 0, 0]; } const see = local ? null : [w, h], area = b => !b ? 0 : local ? (b[2] - b[0]) * (b[3] - b[1]) : at(Math.min(w, b[2]) - at(b[0])) * at(Math.min(h, b[3]) - at(b[1]));
     for (const [n, l] of all.entries()) {
-      if (l.some(c => c.blend > 1)) { blend = true; break; } const key = content(l); if (!seen.has(key)) { seen.add(key); whole += area(reach(n, m)); } const out = []; frames.push(out); let past = 0;
+      if (l.some(c => c.blend > 1 && !(far && c.blend === 13))) { blend = true; break; } const key = content(l); if (!seen.has(key)) { seen.add(key); whole += area(reach(n, m)); } const out = []; frames.push(out); let past = 0;
       for (const c of l) {
         if (c.depth <= past) continue; if (c.clip) { /* A mask and all that it cuts are one picture. */ past = c.clip; const inner = l.filter(o => o.depth >= c.depth && o.depth <= past), k = 'mask ' + content(inner); let o = looks.get(k); if (!o) looks.set(k, o = { still: true, res: one, job: { id, state: only(l, inner, n + 1), m, one, see } }); out.push([o]); continue; }
         const u = [c.m[0], c.m[1], c.m[2], c.m[3], c.m[4] / 20, c.m[5] / 20], M = [m[0] * u[0] + m[2] * u[1], m[1] * u[0] + m[3] * u[1], m[0] * u[2] + m[2] * u[3], m[1] * u[2] + m[3] * u[3], m[0] * u[4] + m[2] * u[5] + m[4], m[1] * u[4] + m[3] * u[5] + m[5]], dyed = c.colours && (c.colours.m.some((v, i) => i < 3 && v !== 1) || c.colours.a.some(v => v)), alpha = !dyed && c.colours ? Math.min(1, at(c.colours.m[3])) : 1, light = c.effects?.some(e => e.kind === 6 || e.passes && (e.kind !== 1 || e.bx > 1 || e.by > 1)) || dyed;
-        const S = size(u), thin = Math.min(Math.hypot(u[0], u[1]), Math.hypot(u[2], u[3])); if (!S || !alpha) continue; const free = !light && thin / S > .6, k = `${c.id} ${c.ratio || 0} ${light ? JSON.stringify([c.effects, dyed && c.colours]) : ''}`, q = free ? 1.15 ** Math.ceil(Math.log(S) / Math.log(1.15) - .03) : 1, L = free ? '' + q.toFixed(3) : u.slice(0, 4).map(v => v.toFixed(3)).join(); let o = looks.get(k + '|' + L); if (!o) looks.set(k + '|' + L, o = { free, q, light, dyed, c, l, f: n + 1, spots: new Map() }); o.spots.set(M.map(v => v.toFixed(3)).join(), M); out.push([o, M, alpha]);
+        const S = size(u), thin = Math.min(Math.hypot(u[0], u[1]), Math.hypot(u[2], u[3])); if (!S || !alpha) continue; const free = !light && thin / S > .6, k = `${c.id} ${c.ratio || 0} ${c.blend === 13 ? 'mix' : ''} ${light ? JSON.stringify([c.effects, dyed && c.colours]) : ''}`, q = free ? 1.15 ** Math.ceil(Math.log(S) / Math.log(1.15) - .03) : 1, L = free ? '' + q.toFixed(3) : u.slice(0, 4).map(v => v.toFixed(3)).join(); let o = looks.get(k + '|' + L); if (!o) looks.set(k + '|' + L, o = { free, q, light, dyed, c, l, f: n + 1, spots: new Map(), top: 0 }); o.top = Math.max(o.top, alpha); o.spots.set(M.map(v => v.toFixed(3)).join(), M); out.push([o, M, alpha]);
       }
     }
     const list = []; let parts = 0; if (!blend) for (const o of looks.values()) {
@@ -84,18 +84,27 @@ const Painter = {
         const { c } = o, f = one * fine, state = game.part(c.id)?.morph ? { ratio: c.ratio || 0 } : {}, lone = only(o.l, [c], o.f, !o.dyed); o.still = o.spots.size === 1;
         if (o.still) { o.job = o.light ? { id, state: lone, m, one, see } : { id: c.id, state, m: [...o.spots.values()][0], one, see }; o.res = one; } else if (o.light) { const x = c.m[4] / 20, y = c.m[5] / 20; o.job = { id, state: lone, m: [f, 0, 0, f, -x * f, -y * f], one: f }; o.res = f; } else { const z = o.free ? f * o.q : f, u = o.free ? [1, 0, 0, 1] : c.m; o.job = { id: c.id, state, m: [u[0] * z, u[1] * z, u[2] * z, u[3] * z, 0, 0], one: f }; o.res = z; }
       }
-      const b = stage.bounds(o.job.id, o.job.state, o.job.m, true); parts += o.still ? area(b) : b ? (b[2] - b[0]) * (b[3] - b[1]) : 0; if (!o.still && b && (b[2] - b[0] > 1990 || b[3] - b[1] > 1990)) parts = Infinity; o.n = list.length; list.push({ ...o.job, res: o.res, thrift: true, split: !o.free });
+      const b = stage.bounds(o.job.id, o.job.state, o.job.m, true); parts += o.still ? area(b) : b ? (b[2] - b[0]) * (b[3] - b[1]) : 0; if (!far && !o.still && b && (b[2] - b[0] > 1990 || b[3] - b[1] > 1990)) parts = Infinity; o.n = list.length; list.push({ ...o.job, res: o.res, thrift: true, split: !o.free || !!far, mix: o.c?.blend === 13, /* Soft light that is there for a thirtieth of a second. */ off: far && o.light ? 6 / Math.max(.2, o.top) : undefined, reach: far && !o.job.see ? [far[0] * 3, far[1] * 3] : undefined });
     }
-    if (blend || parts > whole * .8 || list.length > 600) return { local };
+    if (blend || !far && parts > whole * .8 || list.length > 600) return { local };
     return { local, looks: list, frames: frames.map(l => l.flatMap(([o, M, alpha]) => { if (!M) return [o.n, 0, 0, 1, 0, 0, 1, 1]; if (o.still) return [o.n, 0, 0, 1, 0, 0, 1, alpha]; const X = o.free ? M : m; return [o.n, M[4] / one, M[5] / one, X[0] / one, X[1] / one, X[2] / one, X[3] / one, alpha]; })) };
   },
   /**
    * The same pixels `f` times coarser if nobody can tell: made large again as the graphics card does it, no value may be off by more than 3 of 255. Soft light passes, anything with an edge does not. `t`: {width, height, data}; `pad`: pixels around that belong to it.
    */
-  coarser(t, f) {
+  /** A picture too large for one canvas, drawn part by part. Only what can lie on the field: no more than the field's size to each side of its zero. */
+  parts({ id, state, m, tint, one, reach, off }, x, y, W, H) {
+    const { stage, a } = this, S = 1024, E = 8, X = Math.ceil(reach[0] * one), Y = Math.ceil(reach[1] * one), x1 = Math.min(x + W, X), y1 = Math.min(y + H, Y), out = []; x = Math.max(x, -X); y = Math.max(y, -Y);
+    for (let v = y; v < y1; v += S) for (let u = x; u < x1; u += S) {
+      a.width = a.height = S + 2 * E; const g = a.getContext('2d', { willReadFrequently: true }); stage.cull = [0, 0, S + 2 * E, S + 2 * E]; try { stage.draw(g, id, state, [m[0], m[1], m[2], m[3], m[4] - u + E, m[5] - v + E], tint, one); } finally { stage.cull = null; }
+      for (const t of this.split(a, E, E, E + S, E + S, off)) { t.box[0] += u - E; t.box[1] += v - E; t.within = true; out.push(t); }
+    }
+    return out.length ? { tiles: out } : {};
+  },
+  coarser(t, f, off = 3) {
     const W = Math.ceil(t.width / f), H = Math.ceil(t.height / f), o = new Uint8Array(W * H * 4), { data: d, width: w, height: h } = t;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) { let s = 0; for (let j = y * f; j < Math.min(h, y * f + f); j++) for (let i = x * f; i < Math.min(w, x * f + f); i++) s += d[(j * w + i) * 4 + c]; o[(y * W + x) * 4 + c] = Math.round(s / f / f); }
-    for (let y = 0; y < h; y++) { const v = (y + .5) / f - .5, j = Math.floor(v), q = v - j, a = Math.max(0, j) * W, b = Math.min(H - 1, j + 1) * W; for (let x = 0; x < w; x++) { const u = (x + .5) / f - .5, i = Math.floor(u), p = u - i, l = Math.max(0, i), r = Math.min(W - 1, i + 1), n = (y * w + x) * 4; for (let c = 0; c < 4; c++) if (Math.abs((o[(a + l) * 4 + c] * (1 - p) + o[(a + r) * 4 + c] * p) * (1 - q) + (o[(b + l) * 4 + c] * (1 - p) + o[(b + r) * 4 + c] * p) * q - d[n + c]) > 3) return null; } }
+    for (let y = 0; y < h; y++) { const v = (y + .5) / f - .5, j = Math.floor(v), q = v - j, a = Math.max(0, j) * W, b = Math.min(H - 1, j + 1) * W; for (let x = 0; x < w; x++) { const u = (x + .5) / f - .5, i = Math.floor(u), p = u - i, l = Math.max(0, i), r = Math.min(W - 1, i + 1), n = (y * w + x) * 4; for (let c = 0; c < 4; c++) if (Math.abs((o[(a + l) * 4 + c] * (1 - p) + o[(a + r) * 4 + c] * p) * (1 - q) + (o[(b + l) * 4 + c] * (1 - p) + o[(b + r) * 4 + c] * p) * q - d[n + c]) > off) return null; } }
     return { width: W, height: H, data: o };
   },
   /** Several clips on one ground, w x h pixels. */
@@ -108,9 +117,9 @@ const Painter = {
     return { tiles: out };
   },
   /** What is drawn on `a` between these pixels, in tiles; empty ones are left out. */
-  split(a, x0, y0, x1, y1) {
+  split(a, x0, y0, x1, y1, off) {
     const S = this.S, out = [], w = a.width, h = a.height; for (let y = y0; y < y1; y += S) for (let x = x0; x < x1; x += S) {
-      const W = Math.min(S, w - x), H = Math.min(S, h - y); let t = null, f = 1; if (W === S && H === S) for (const q of [8, 4, 2]) if (t = this.coarser(this.cut(a, x, y, S, S, q), q)) { f = q; break; } t ||= this.cut(a, x, y, W, H, 1);
+      const W = Math.min(S, w - x), H = Math.min(S, h - y); let t = null, f = 1; if (W === S && H === S) for (const q of [8, 4, 2]) if (t = this.coarser(this.cut(a, x, y, S, S, q), q, off)) { f = q; break; } t ||= this.cut(a, x, y, W, H, 1);
       const d = new Uint32Array(t.data.buffer); let p = 1, q = 7, any = 0; for (let i = 0; i < d.length; i++) { const v = d[i]; any |= v; p = Math.imul(p ^ v, 16777619); p ^= p >>> 15; q = Math.imul(q + v, 0x5bd1e995); q ^= q >>> 13; } if (!any) continue; t.box = [x, y, W, H]; t.sum = `${t.width} ${t.height} ${p} ${q}`; out.push(t);
     }
     return out;
