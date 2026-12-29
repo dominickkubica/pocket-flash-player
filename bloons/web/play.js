@@ -124,14 +124,14 @@ class Play {
   // ---- fingers: a touch is the mouse with its button held; the mouse stays where it was lifted ----
   mouse(x, y) { this.stale = true; this.fingerX = x; this.fingerY = y; this.x.mouse(x, y); this.moveTool(); }
   touch(X, Y) {
-    if (this.hold && !this.bare) return; /* Two touches may come within one picture: the second one must know what the first one did. */ if (this.on && this.stale) this.news(); this.carry = null; const [x, y] = this.where(X, Y, true); this.touching = true; this.mouse(x, y); const n = this.down = this.under(x, y); this.hover(n); this.began = null; /* The button of the tower in hand puts it away only when let go: the finger may also draw the tower out again. */ this.again = !!n && this.tools.has(n) && this.r.hud(Rules.TOOL) === this.tools.get(n); if (n) { this.press(n, true); if (!this.again) this.act(n, true); return; } if (x > 540 || y > 540) return;
+    if (this.hold && !this.bare) return; /* Two touches may come within one picture: the second one must know what the first one did. */ if (this.on && this.stale) this.news(); this.carry = null; const [x, y] = this.where(X, Y, true); this.touching = true; this.mouse(x, y); const n = this.down = this.under(x, y); this.hover(n); this.began = null; /* The button of the tower in hand puts it away only when let go: the finger may also draw the tower out again. */ this.inHand = !!n && this.tools.has(n) && this.r.hud(Rules.TOOL) === this.tools.get(n); if (n) { this.press(n, true); if (!this.inHand) this.act(n, true); return; } if (x > 540 || y > 540) return;
     if (this.r.hud(Rules.TOOL) < 0 && !this.r.hud(Rules.AIMING)) { const id = this.towerAt(x, y); if (id >= 0) { this.x.select(id); return; } this.x.deselect(); return; } this.began = 'field';
   }
   move(X, Y) {
     if (!this.touching) return; const [x, y] = this.where(X, Y); this.mouse(x, y); if (!this.down) return; if (this.tools.has(this.down) && this.r.hud(Rules.TOOL) >= 0) { if (x < 540 && y < 540) { this.hover(null); this.down = null; this.began = 'drag'; } return; } /* From the ground beside the field onto it. */ if (this.down === 'wall' && this.screen.pieces && this.held2 === this.at.field && this.r.hud(Rules.TOOL) >= 0) { this.down = null; this.began = 'field'; return; } this.press(this.down, this.under(x, y) === this.down);
   }
   lift() {
-    if (!this.touching) return; if (this.on && this.stale) this.news(); this.stale = true; const n = this.down, began = this.began, x = this.fingerX, y = this.fingerY; this.touching = false; this.carry = null; this.down = this.began = null; /* As in the original: the description goes with the finger. */ this.hover(null); if (n) { this.press(n, false); if (this.under(x, y) === n) this.act(n, this.again); this.again = false; }
+    if (!this.touching) return; if (this.on && this.stale) this.news(); this.stale = true; const n = this.down, began = this.began, x = this.fingerX, y = this.fingerY; this.touching = false; this.carry = null; this.down = this.began = null; /* As in the original: the description goes with the finger. */ this.hover(null); if (n) { this.press(n, false); if (this.under(x, y) === n) this.act(n, this.inHand); this.inHand = false; }
     else if (began && x <= 540 && y <= 540) this.x.click(x, y); else if (began === 'drag') this.x.tool(-1); this.moveTool();
   }
   /** Taken away by the phone: nothing happens. */
