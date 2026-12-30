@@ -10,16 +10,17 @@ const Main = {
   },
   store() { return typeof Store !== 'undefined' ? Store : this.files; },
   /** The painters; if they cannot be loaded, once more, twice. */
-  async painters(file) { const bytes = Swf.lean(file); for (let i = 0; ; i++) { const b = new Brush(bytes); let gone; const ok = await Promise.race([b.ready.then(() => true), new Promise(r => { gone = setInterval(() => b.error && r(false), 50); })]); clearInterval(gone); if (ok || i === 2) return b; for (const w of b.workers) w.terminate(); } },
+  async painters(file) { const bytes = Swf.lean(file); for (let i = 0; ; i++) { const b = new Brush(bytes); let gone; const ok = await Promise.race([b.ready.then(() => true), new Promise(r => { gone = setInterval(() => b.error && r(false), 50); })]); clearInterval(gone); if (ok || i === 2) { b.source = () => Swf.lean(file); b.bytes = null; return b; } for (const w of b.workers) w.terminate(); } },
   async begin(zip) {
     const c = document.getElementById('c'), bytes = await Swf.unzip(zip, 'btd5-dat'), game = Swf.open(bytes), pen = new Pen(c), brush = await this.painters(bytes), store = this.store(); app = { game, bytes, brush, store, pictures: 0, held: false };
     const kept = await store.file('tables').catch(() => null), good = kept && kept.version === MatchTables.VERSION && kept.size === bytes.length, [x, tables] = await Promise.all([MatchRules.load('web/core.wasm'), good ? kept : MatchTables.make(bytes)]); if (!good) { tables.size = bytes.length; store.keep('tables', tables).catch(() => { }); }
     if (typeof Profile !== 'undefined') app.profile = new Profile(tables.cards); if (typeof Sound !== 'undefined') app.sound = new Sound(game, app.profile); const m = app.match = new Match(app, pen, new MatchRules(x, tables), tables.cards); app.cards = tables.cards; app.play = o => m.play(o); app.leave = () => m.leave();
     this.fit(); this.fingers(c); addEventListener('resize', () => this.fit()); c.addEventListener('webglcontextlost', e => { e.preventDefault(); app.held = true; }); c.addEventListener('webglcontextrestored', () => { m.lost(); app.held = false; });
-    const away = () => { if (document.hidden) { m.forget(); m.kept(); } }; document.addEventListener('visibilitychange', away); addEventListener('pagehide', () => { m.forget(); m.kept(); }); requestAnimationFrame(this.frame);
+    const away = () => { if (document.hidden) { m.forget(); m.kept(); } else brush.wake(); }; document.addEventListener('visibilitychange', away); addEventListener('pagehide', () => { m.forget(); m.kept(); }); requestAnimationFrame(this.frame);
     if (typeof Menus !== 'undefined') { app.menus = new Menus(app); } else { let left = null; try { left = JSON.parse(localStorage.getItem('bloons5-native/left')); } catch { } await (left ? app.play({ load: left }).catch(() => app.play({ track: 'MonkeyLane', mode: 0 })) : app.play({ track: 'MonkeyLane', mode: 0 })); } app.ready = true;
   },
-  frame(now) { requestAnimationFrame(Main.frame); if (app.held) return; if (Main.changed()) Main.fit(); app.match.draw(now); app.pictures++; },
+  last: 0,
+  frame(now) { requestAnimationFrame(Main.frame); const d = now - (Main.last || now); Main.last = now; if (app.held) return; app.brush.watch(d); if (Main.changed()) Main.fit(); app.match.draw(now); app.pictures++; },
   measure() { const c = document.getElementById('c'), dpr = devicePixelRatio || 1; return [Math.round((c.clientWidth || innerWidth) * dpr), Math.round((c.clientHeight || innerHeight) * dpr), dpr]; },
   changed() { const [W, H] = this.measure(), { canvas: c } = app.match.pen; return W !== c.width || H !== c.height; },
   fit() { const c = document.getElementById('c'), [W, H, dpr] = this.measure(); if (W !== c.width || H !== c.height) { c.width = W; c.height = H; } app.match.size(W, H, dpr, this.free()); },

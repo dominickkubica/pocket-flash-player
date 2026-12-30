@@ -137,7 +137,9 @@ class Menu {
 
   // ---- clock ----
   /** One of the 35 steps a second; while a game is on the play screen moves the clips. */
-  step() { if (!this.play.on) this.screen.step(); }
+  /** No lives, no round and no window: whatever became of the message, the game is lost and says so. */
+  overdue() { const h = i => this.rules.hud(i); return this.play.on && !this.play.hold && !this.ended && h(Rules.LIVES) < 1 && !h(Rules.RUNNING) && !h(Rules.CAN_START); }
+  step() { if (!this.play.on) this.screen.step(); else if (this.overdue()) this.event(5); }
   /** Once a picture: sounds that the original has on the timelines of bullets and of the monkey storm. */
   draw() {
     const r = this.rules; if (!this.play.on) return; let top = this.newest; for (let i = 0, o = r.bullets; i < r.nBullets; i++, o += 12) { const id = r.f[o]; if (id <= this.newest) continue; if (id > top) top = id; const n = Sound.CLIPS[r.f[o + 1]]; if (n) this.sound.play(n); } this.newest = top;
