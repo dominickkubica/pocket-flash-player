@@ -1,5 +1,5 @@
 // The menus around a game, all drawn from the player's own file: village, choose game, tracks, game mode, extreme tracks, questions, and the curtain while a game loads. Rules and words as in the original (gui.mainMenu.*).
-// Own canvas above the match; while it is open it takes all touches. Every picture is painted once at the screen's own pixels and kept. Accounts, scores, co-op and missions of the day are gone: their buttons light up and do nothing.
+// Own canvas above the match; while it is open it takes all touches. Every picture is painted once at the screen's own pixels and kept. Accounts, scores and missions of the day are gone: their buttons light up and do nothing.
 'use strict';
 class Menus {
   constructor(app) {
@@ -16,11 +16,13 @@ class Menus {
   fresh() { for (const v of this.views) v.items = null; this.stale = true; }
   /** Starts a game behind the "Loading..." curtain. */
   async begin(what) {
-    if (this.curtain) return; this.curtain = { t: 0 }; this.stale = true; const shut = new Promise(r => this.curtain.shut = r), curtain = this.curtain; await shut; this.views = [];
-    try { await this.app.play(what); } catch (e) { console.error('play: ' + (e.stack || e)); this.home(); return; } this.canvas.style.background = 'none'; curtain.up = true; curtain.t = 0; curtain.end = () => { this.curtain = null; if (what.load || what.mode === 3 || this.profile.rank() < Profile.RENTS) return this.shut(); this.over = true; this.app.match.hush(true); this.show('rental'); };
+    if (this.curtain) return; this.curtain = { t: 0 }; this.stale = true; if (what.duo) this.curtain.word = this.app.cards.duo.waits; const shut = new Promise(r => this.curtain.shut = r), curtain = this.curtain; await shut; this.views = [];
+    try { await this.app.play(what); } catch (e) { console.error('play: ' + (e.stack || e)); this.home(); return; } this.canvas.style.background = 'none'; curtain.up = true; curtain.t = 0; curtain.end = () => { this.curtain = null; if (what.duo) { this.shut(); return this.app.match.welcome(); } if (what.load || what.mode === 3 || this.profile.rank() < Profile.RENTS) return this.shut(); this.over = true; this.app.match.hush(true); this.show('rental'); };
   }
   /** The field has the screen to itself. */
-  shut() { this.open = this.over = false; this.canvas.style.display = 'none'; this.drop(); }
+  shut() { this.open = this.over = false; this.canvas.style.display = 'none'; this.drop(); this.hands?.(); }
+  /** Menus over the standing field. */
+  above() { this.views = []; this.canvas.style.display = ''; this.canvas.style.background = 'none'; this.open = this.over = true; }
   start(mode) { const { track } = this.view, { reverse, fast } = this.options; if (track.fee > 0 && !this.profile.enter(track.id)) return; this.begin({ track: track.id, mode, reverse, fast: fast && !track.fee && this.profile.data.fastTrack }); }
   stored() { return this.profile.left() || this.profile.saved(); }
 
@@ -42,7 +44,7 @@ class Menus {
     for (const q of p.land) l.push({ id: V, at: [q.x + 400 * k, q.y + 300 * k, k], state: { frame: 1, kids: none }, flip: q.flip, land: true, side: q.x, big: true });
     const [ox, oy] = [p.land[0].x + 400 * k, p.land[0].y + 300 * k], put = (name, tap, state) => { const c = this.child(V, name); if (c) l.push(this.button(name, c.id, [ox + c.m[4] / 20 * k, oy + c.m[5] / 20 * k, k * c.m[0]], tap, state)); };
     put('premiumButton', () => this.show('premium')); const s = this.child(V, 'specialtyBuildings'), sp = this.profile.data.special, own = this.profile.specialty(); l.push({ id: s.id, at: [ox + s.m[4] / 20 * k, oy + s.m[5] / 20 * k, k], state: { frame: this.label(s.id, own ? own.id : sp.land ? 'EmptyLand' : 'LandForSale') }, key: 'special', tap: () => this.show('special') });
-    put('shopButton', () => this.show('shop'), { kids: this.without(this.child(V, 'shopButton').id, [4018, 4022]) }); put('coopButton', () => {}); const ch = this.profile.chest(), co = this.opened; put('chest', () => this.openChest(), { kids: { chest_ico: { frame: co ? Math.min(co.last, co.frame) : ch.ready ? 1 : this.label(this.child(4074, 'chest_ico')?.id || 4074, 'open'), kids: { days_txt: { text: 'Days In A Row: ' + ch.days }, multiplier_txt: { text: 'x' + ch.times }, money_mc: co ? { kids: { money_txt: { text: '$' + co.base }, multiplier_txt: { text: 'x' + co.times } } } : { hide: true } } } } }); l.push(this.button('towersButton', Menus.TOWERS, this.under(V, Menus.TOWERS, ox, oy, k), () => this.show('towers'))); put('playButton', () => this.show('kind')); this.corner(l, p); return l;
+    put('shopButton', () => this.show('shop'), { kids: this.without(this.child(V, 'shopButton').id, [4018, 4022]) }); put('coopButton', () => this.show('coop')); const ch = this.profile.chest(), co = this.opened; put('chest', () => this.openChest(), { kids: { chest_ico: { frame: co ? Math.min(co.last, co.frame) : ch.ready ? 1 : this.label(this.child(4074, 'chest_ico')?.id || 4074, 'open'), kids: { days_txt: { text: 'Days In A Row: ' + ch.days }, multiplier_txt: { text: 'x' + ch.times }, money_mc: co ? { kids: { money_txt: { text: '$' + co.base }, multiplier_txt: { text: 'x' + co.times } } } : { hide: true } } } } }); l.push(this.button('towersButton', Menus.TOWERS, this.under(V, Menus.TOWERS, ox, oy, k), () => this.show('towers'))); put('playButton', () => this.show('kind')); this.corner(l, p); return l;
   }
   /** Children without a name that the original keeps off its stage. */
   without(id, ids) { return Object.fromEntries(this.app.game.part(id).frames[0].filter(c => ids.includes(c.id)).map(c => [c.depth, { hide: true }])); }
@@ -60,14 +62,14 @@ class Menus {
     const P = 4641, at = MenusLayout.board(this.w, this.h, this.edges, [100, 55, 700, 545]), l = [{ id: P, at, state: this.bare(P), wall: true, big: true }], none = !this.stored();
     l.push(this.inside(P, 'regularGame_btn', at, () => this.show('tracks')), this.inside(P, 'loadGame_btn', at, () => this.begin({ load: this.stored() }), {}, none), this.inside(P, 'dailyChallenge_btn', at, () => {}), this.inside(P, 'special_btn', at, () => {}), this.inside(P, 'close_btn', at, () => this.back())); return l;
   }
-  inTracks() {
-    const P = 4427, { w, h } = this, p = MenusLayout.tracks(w, h, this.edges), q = MenusLayout.planks(w, h), l = [{ id: 4356, at: [q.x, q.y, q.sx], tall: q.sy / q.sx, state: { frame: 1 }, big: true, wall: true }], pages = Math.ceil(this.tracks.length / 6), rank = this.profile.rank();
-    l.push({ id: 4416, at: p.title, state: {}, middle: true });
+  inTracks(v) {
+    const { w, h } = this, duo = v.name === 'coopTracks', all = duo ? this.duoTracks() : this.tracks, turn = duo ? 'duoPage' : 'page', page = this[turn] ||= 0, p = MenusLayout.tracks(w, h, this.edges), q = MenusLayout.planks(w, h), l = [{ id: 4356, at: [q.x, q.y, q.sx], tall: q.sy / q.sx, state: { frame: 1 }, big: true, wall: true }], pages = Math.ceil(all.length / 6), rank = this.profile.rank();
+    l.push({ id: duo ? 4293 : 4416, at: duo && h > w ? [p.title[0], p.title[1] + 6, p.title[2] * .84] : p.title, state: {}, middle: true });
     for (let i = 0; i < 6; i++) {
-      const t = this.tracks[this.page * 6 + i]; if (!t) continue; const shut = rank < t.rank, m = n => ({ frame: this.profile.hasMedal(t.id, n) ? 10 : 1 }), grey = [1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 3, 0].map(v => v / 3), map = this.app.game.id(t.map);
-      l.push(this.button('map' + i, 4292, p.maps[i], () => this.show(t.fee > 0 ? 'extreme' : 'mode', { track: t }), { kids: { newBorder_mc: { hide: !t.fresh }, lock_mc: { hide: !shut, kids: { rank_txt: { text: String(t.rank) } } }, container: { frame: 1, more: map ? [{ id: map, m: [232 / 700, 0, 0, 232 / 700, 0, 0], state: { frame: 1 } }] : [], effects: shut ? [{ kind: 6, matrix: grey }] : [] }, bronze_mc: m(0), silver_mc: m(1), gold_mc: m(2), reverse_mc: { frame: this.profile.hasReverse(t.id) ? 10 : 1 }, dificulty_mc: { frame: t.difficulty } } }, shut, { turn: p.lean[i], box: [0, 24, 232, 198] }));
+      const t = all[page * 6 + i]; if (!t) continue; const shut = !duo && rank < t.rank, m = n => ({ frame: this.profile.hasMedal(t.id, n, duo) ? 10 : 1 }), grey = [1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 3, 0].map(v => v / 3), map = this.app.game.id(t.map);
+      l.push(this.button('map' + i, 4292, p.maps[i], () => duo ? this.show('coopMode', { track: t }) : this.show(t.fee > 0 ? 'extreme' : 'mode', { track: t }), { kids: { newBorder_mc: { hide: !t.fresh }, lock_mc: { hide: !shut, kids: { rank_txt: { text: String(t.rank) } } }, container: { frame: 1, more: map ? [{ id: map, m: [232 / 700, 0, 0, 232 / 700, 0, 0], state: { frame: 1 } }] : [], effects: shut ? [{ kind: 6, matrix: grey }] : [] }, bronze_mc: m(0), silver_mc: m(1), gold_mc: m(2), reverse_mc: { frame: this.profile.hasReverse(t.id, duo) ? 10 : 1 }, dificulty_mc: { frame: t.difficulty } } }, shut, { turn: p.lean[i], box: [0, 24, 232, 198] }));
     }
-    l.push(this.button('prev', 4298, p.prev, () => { this.page--; this.fresh(); }, {}, !this.page, { roomy: 14 }), this.button('next', 4303, p.next, () => { this.page++; this.fresh(); }, {}, this.page >= pages - 1, { roomy: 14 }), this.button('load', 4426, p.load, () => this.begin({ load: this.stored() }), {}, !this.stored()), this.button('close', 4305, p.close, () => this.back(), {}, false, { roomy: 10 })); return l;
+    l.push(this.button('prev', 4298, p.prev, () => { this[turn]--; this.fresh(); }, {}, !page, { roomy: 14 }), this.button('next', 4303, p.next, () => { this[turn]++; this.fresh(); }, {}, page >= pages - 1, { roomy: 14 }), ...duo ? [] : [this.button('load', 4426, p.load, () => this.begin({ load: this.stored() }), {}, !this.stored())], this.button('close', 4305, p.close, () => this.back(), {}, false, { roomy: 10 })); return l;
   }
   modeBoard(P, v) { const at = MenusLayout.board(this.w, this.h, this.edges, [88, 12, 716, 592]); return [at, [{ id: P, at, state: this.bare(P, P === 4485 ? { cost_txt: { text: `$${v.track.fee} per attempt` } } : {}), wall: true, big: true }]]; }
   tick(P, name, at, option) { const on = this.options[option]; return this.inside(P, name, at, () => { this.options[option] = !on; this.fresh(); }, { checked: on }, false, { roomy: 8 }); }
@@ -82,7 +84,7 @@ class Menus {
     const P = 4485, [at, l] = this.modeBoard(P, v), gone = { hide: true }; ['easy_btn', 'medium_btn', 'hard_btn'].forEach((n, i) => l.push(this.inside(P, n, at, () => this.start(i), { kids: { xp_txt: { text: 'XP ' + v.track.xp[i] }, awesome_icon: gone, awesome_txt: gone } }, this.profile.money < v.track.fee)));
     l.push(this.tick(P, 'reverse_check_btn', at, 'reverse'), this.inside(P, 'close_btn', at, () => this.back(), {}, false, { roomy: 8 })); return l;
   }
-  inAsk(v) { const P = 4855, at = MenusLayout.board(this.w, this.h, this.edges, [-40, -40, 470, 260], 1); return [{ id: P, at, state: this.bare(P, { msg_txt: { text: v.text } }), wall: true }, this.inside(P, 'yes_btn', at, () => { v.yes(); this.back(); this.fresh(); }), this.inside(P, 'no_btn', at, () => this.back())]; }
+  inAsk(v) { const P = 4855, at = MenusLayout.board(this.w, this.h, this.edges, [-40, -40, 470, 260], 1); return [{ id: P, at, state: this.bare(P, { msg_txt: { text: v.text } }), wall: true }, this.inside(P, 'yes_btn', at, () => { v.yes(); this.back(); this.fresh(); }), this.inside(P, 'no_btn', at, () => { v.no?.(); this.back(); })]; }
 
   // ---- pictures ----
   /** The painted picture of a thing: { canvas, x, y } or null until it is there; meanwhile the one shown before stays. */
@@ -109,11 +111,12 @@ class Menus {
   frame(now) {
     if (!this.open) return; const steps = Math.min(4, Math.floor((now - this.clock) / (1000 / 30))); if (steps > 0) { this.clock = now; this.ticks++; this.step(steps); } if (innerWidth !== this.w || innerHeight !== this.h) this.size(); this.app.brush.take(4); if (!this.stale) return; this.stale = false; this.drawn = this.ticks; const { g, canvas: c } = this;
     g.setTransform(1, 0, 0, 1, 0, 0); if (this.curtain?.up || this.over) g.clearRect(0, 0, c.width, c.height); else { g.fillStyle = this.h > this.w && this.sky || '#64a81e'; g.fillRect(0, 0, c.width, c.height); }
-    for (const v of this.views) { let dy = 0; if (v.t !== undefined) { const s = v.leaving ? Menus.OUT[Math.min(14, v.t)] : Menus.IN[Math.min(14, v.t)]; dy = s / 600 * this.h; g.fillStyle = `rgba(0,0,0,${.25 * (1 - Math.abs(s) / 600)})`; g.fillRect(0, 0, c.width, c.height); } v.whole = this.draw(v, dy); } if (this.curtain) this.drawCurtain(); this.tooltip(); this.tidy();
+    for (const v of this.views) { let dy = 0; if (v.t !== undefined) { const s = v.leaving ? Menus.OUT[Math.min(14, v.t)] : Menus.IN[Math.min(14, v.t)]; dy = s / 600 * this.h; g.fillStyle = `rgba(0,0,0,${.25 * (1 - Math.abs(s) / 600)})`; g.fillRect(0, 0, c.width, c.height); } v.whole = this.draw(v, dy); } if (this.curtain) this.drawCurtain(); this.tooltip(); this.tidy(); this.hands?.();
   }
   /** The windows wait above the screen until they are painted, then come down. */
   step(n) {
-    const v = this.view; if (v?.t !== undefined && (v.leaving || v.whole)) { if (v.t < 14) { v.t = Math.min(14, v.t + n); this.stale = true; } else if (v.leaving) { this.views.pop(); if (this.over && !this.views.length) { this.shut(); this.app.match.welcome(); return; } this.fresh(); } }
+    const v = this.view; if (v?.t !== undefined && (v.leaving || v.whole)) { if (v.t < 14) { v.t = Math.min(14, v.t + n); this.stale = true; } else if (v.leaving) { this.views.pop(); const then = this.after; if (then) { this.after = null; then(); return; } if (this.over && !this.views.length) { this.shut(); this.app.match.welcome(); return; } this.fresh(); } }
+    if (v?.items?.some(e => e.live) && !(this.ticks & 1)) this.light();
     if (v?.speed) { v.y = Math.max(0, Math.min(v.far, v.y + v.speed * 33 * n)); v.speed *= .9 ** n; if (Math.abs(v.speed) < .02 || v.y <= 0 || v.y >= v.far) v.speed = 0; this.light(); }
     const o = this.opened; if (o) { if (o.frame < o.last) { o.frame = Math.min(o.last, o.frame + n); this.fresh(); } if ((o.wait -= n) <= 0) { this.opened = null; this.fresh(); } }
     const c = this.curtain; if (c) { if (c.t < 14) { if (c.up || c.whole) c.t = Math.min(14, c.t + n); this.stale = true; } else if (c.up) c.end(); else c.shut(); }
@@ -131,7 +134,7 @@ class Menus {
   drawCurtain() {
     const { g, dpr, w, h, curtain: c } = this, k = Math.max(w / 800, h / 600), s = c.up ? 1 - Menus.IN[14 - Math.min(14, c.t)] / -600 : 1 + Menus.IN[c.t] / 600, far = (1 - s) * (h / 2 + 40), z = Math.min(w / 800, h / 600) * 1.25, X = (w - 800 * k) / 2; let all = true;
     const put = (e, flip) => { const p = this.picture(e); if (!p) { all = false; return; } if (!p.canvas) return; g.save(); if (flip) { g.translate(0, this.canvas.height); g.scale(1, -1); } g.drawImage(p.canvas, Math.round(e.at[0] * dpr) + p.x, Math.round((e.at[1] - (e.far || 0)) * dpr) + p.y); g.restore(); }, half = { id: 5167, at: [X, h / 2 - 575 * k, k], far, state: { frame: 1 }, big: true };
-    put(half); put(half, true); put({ id: 5170, at: [w / 2 - 58 * z, h / 2 - 141 * z, z], far, state: { frame: 1 } }); if (s > .5) { put({ id: 5172, at: [w / 2 - 315 * z, h / 2 + 122 * z, z], state: { text: 'Loading...' } }); } c.whole = all; if (!all) this.stale = true;
+    put(half); put(half, true); put({ id: 5170, at: [w / 2 - 58 * z, h / 2 - 141 * z, z], far, state: { frame: 1 } }); if (s > .5) { put({ id: 5172, at: [w / 2 - 315 * z, h / 2 + 122 * z, z], state: { text: c.word || 'Loading...' } }); } c.whole = all; if (!all) this.stale = true;
   }
   /** A phone closes a page that holds too many pictures: what is not on show goes, the longest unused first, until the rest is within the limit. */
   tidy() {

@@ -28,14 +28,14 @@ class Profile {
   /** Experience by the rules since the game began (`xp()`); what is new goes to the rank at once, as in the original. */
   earn(total) { if (this.seen !== null && total > this.seen) this.data.xp += total - this.seen; else if (this.seen === null && !this.game?.load && total > 0) this.data.xp += total; this.seen = total; }
   /** After a round. `wave`: rounds played up to now less one; `rbe`: of the round just over; `towers`: [{ id, spent }] on the field. Gives the original's windows in its order. */
-  roundOver({ wave, rbe, towers, mode, track, reverse }) {
+  roundOver({ wave, rbe, towers, mode, track, reverse, duo }) {
     const all = towers.reduce((n, t) => n + t.spent, 0), list = [];
     for (const { id, spent } of towers) {
       if (!(spent > 0)) continue; const had = this.open(id); this.data.towers[id] = this.towerXp(id) + spent / all * rbe * .3;
       for (const u of this.open(id)) if (!had.has(u)) { const t = this.cards.menu.find(m => m.id === id); list.push({ panel: 'towerup', tower: t.label, side: t.small, upgrade: u.label, description: u.about, pic: u.pic }); }
     }
     for (let r = this.lastRank + 1; r <= this.rank(); r++) { const w = this.unlock(r); if (w) list.push(w); } this.lastRank = this.rank();
-    if (mode < 3 && wave + 1 === Profile.ROUNDS[mode]) list.push({ panel: 'win', ...this.medal(track, mode, reverse) }); this.save(); return list;
+    if (mode < 3 && wave + 1 === Profile.ROUNDS[mode]) { list.push({ panel: duo ? 'coopwin' : 'win', ...this.medal(track, mode, reverse, duo) }); if (duo) this.data.duoWins = (this.data.duoWins || 0) + 1; } this.save(); return list;
   }
   /** What a rank brings, as the original's window tells it; null when it brings nothing. */
   unlock(rank) {
@@ -46,14 +46,16 @@ class Profile {
   // ---- medals and money ----
   get money() { return this.data.money; }
   track(id) { return this.cards.tracks.find(t => t.id === id); }
-  hasMedal(track, mode) { return !!this.data.medals[track]?.[mode]; }
-  hasReverse(track) { return Object.values(this.data.medals[track] || {}).includes(2); }
+  /** Medals won by two are kept apart (`duo`). */
+  medals(duo) { return duo ? this.data.duo ||= {} : this.data.medals; }
+  hasMedal(track, mode, duo) { return !!this.medals(duo)[track]?.[mode]; }
+  hasReverse(track, duo) { return Object.values(this.medals(duo)[track] || {}).includes(2); }
   /** Monkey money for a win: a fifth when the medal is there already. */
-  reward(track, mode) { let v = [0, 100, 200, 300, 400][this.track(track)?.difficulty] || 0; if (mode === 0) v = Math.trunc(v * .75); if (mode === 2) v = Math.trunc(v * 1.5); return this.hasMedal(track, mode) ? Math.trunc(v * .2) : v; }
+  reward(track, mode, duo) { let v = [0, 100, 200, 300, 400][this.track(track)?.difficulty] || 0; if (mode === 0) v = Math.trunc(v * .75); if (mode === 2) v = Math.trunc(v * 1.5); return this.hasMedal(track, mode, duo) ? Math.trunc(v * .2) : v; }
   /** A saved game pays its win once, however often it is loaded. */
-  medal(track, mode, reverse) {
-    const money = this.game?.load && this.data.claimed ? 0 : this.reward(track, mode); if (this.game?.load) this.data.claimed = true; this.data.money += money; let xp = 0; const l = this.data.medals[track] ||= {};
-    if (!l[mode]) { l[mode] = reverse ? 2 : 1; xp = this.track(track)?.xp?.[mode] || 0; this.data.xp += xp; } else if (reverse && !this.hasReverse(track)) l[mode] = 2; return { mode, monkeyMoney: money, xp };
+  medal(track, mode, reverse, duo) {
+    const money = this.game?.load && !duo && this.data.claimed ? 0 : this.reward(track, mode, duo); if (this.game?.load && !duo) this.data.claimed = true; this.data.money += money; let xp = 0; const l = this.medals(duo)[track] ||= {};
+    if (!l[mode]) { l[mode] = reverse ? 2 : 1; xp = this.track(track)?.xp?.[mode] || 0; this.data.xp += xp; } else if (reverse && !this.hasReverse(track, duo)) l[mode] = 2; return { mode, monkeyMoney: money, xp };
   }
   pay(price) { if (!(price <= this.data.money)) return false; this.data.money -= price; return true; }
   /** The track's fee, if it has one. */
@@ -112,6 +114,9 @@ class Profile {
   /** The game that is on, as at the start of its round, or null. */
   keepLeft(numbers) { return this.put('left', numbers); }
   left() { return this.read('left'); }
+  /** The host's match for two as at the start of its round, to carry it on with a new invite: { game, save } or null. */
+  keepDuo(what) { return this.put('duo', what); }
+  duo() { const d = this.read('duo'); return d?.game && Array.isArray(d.save) ? d : null; }
 
   // ---- two places for each thing: the new one goes over the older and is read back; when the storage is full or fails, the last good one still stands in the other ----
   static sum(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }

@@ -3,7 +3,7 @@
 class Match {
   /** `app`: { game, bytes, brush, profile?, sound?, menus? }. `pen`: the canvas' pen; `tables`: of MatchTables. */
   constructor(app, pen, rules, cards) {
-    this.app = app; this.game = app.game; this.pen = pen; this.brush = app.brush; this.r = rules; this.x = rules.x; this.cards = cards; this.root = this.game.id('assets.ui.InGameMenu'); this.stage = new Stage(this.game); this.board = new Board(this.game, pen, app.brush); this.ids = new Map(); this.trees = new Map();
+    this.app = app; this.duo = null; this.game = app.game; this.pen = pen; this.brush = app.brush; this.r = rules; this.x = rules.x; this.cards = cards; this.root = this.game.id('assets.ui.InGameMenu'); this.stage = new Stage(this.game); this.board = new Board(this.game, pen, app.brush); this.ids = new Map(); this.trees = new Map();
     this.on = false; this.acc = 0; this.last = 0; this.now = 0; this.fresh = false; this.rows = new Float32Array(12 * 256); this.count = 0; this.press = null; this.hand = null; this.chosen = -1; this.info = null; this.window = null; this.panel = null; this.before = null; this.stale = true; this.dim = null; this.tipText = null; this.swap = null; this.wide = 0;
     const id = n => this.game.id(n); this.reticle = id('assets.tower.MortarReticle'); this.byDef = new Map(); for (const f of Object.values(cards.forms)) this.byDef.set(f.id, f); for (const m of [...cards.menu, ...cards.agents.map(a => a.tower).filter(Boolean)]) this.byDef.set(m.id, m); for (const m of cards.menu) this.byDef.set(m.id, m);
   }
@@ -11,20 +11,20 @@ class Match {
   // ---- a game ----
   /** How large the field is drawn: pixels per unit. */
   scale() { return this.place.field[2] * this.dpr; }
-  /** `{track, mode, reverse, fast}` or `{load: numbers}`. Done when the field can be seen. */
+  /** `{track, mode, reverse, fast}`, `{load: numbers}` or `{duo}` (a Duo: a match of two). Done when the field can be seen. */
   play(o) {
-    this.begun = this.parts = 0;
+    this.begun = this.parts = 0; const duo = this.duo = o.duo || null; this.queue = null; if (duo) { this.hired = new Set(); this.what = duo.setup(); } else {
     for (const e of this.cards.extras || []) this.x.premium(this.r.name(e.id), +!!this.app.profile?.extraOn?.(e.id)); this.hired = new Set(); const hat = this.app.profile?.specialty?.(); this.x.specialty(hat ? hat.index : -1, hat ? hat.tier : 0);
     if (o.load) { if (!this.r.load(o.load)) return Promise.reject(Error('this game cannot be loaded')); this.what = { track: this.cards.tracks[o.load[1]].id, mode: o.load[2], reverse: !!o.load[3], fast: !!o.load[4] }; }
-    else { const n = this.cards.tracks.findIndex(t => t.id === o.track); if (n < 0) return Promise.reject(Error('no track ' + o.track)); this.what = { track: o.track, mode: o.mode | 0, reverse: !!o.reverse, fast: !!o.fast }; this.new = [n, this.what.mode, +this.what.reverse, +this.what.fast, 1 + Math.floor(Math.random() * 2147483645)]; this.x.start(...this.new); }
-    this.settle(); this.say(o.load ? this.cards.back + this.x.wave() : this.cards.welcome[this.what.mode]); const parts = Maps.parts(this.game, this.game.id(this.cards.tracks.find(t => t.id === this.what.track).map)); this.app.profile?.begin?.({ ...this.what, ...o.load && { load: true } }); const tune = this.cards.tracks.find(t => t.id === this.what.track).music; if (tune) this.app.sound?.music?.(tune);
-    return new Promise(done => { this.opening = done; this.art ||= this.newArt(this.scale()); this.field ||= new Field(this.game, this.pen, this.art); const turn = this.turn = {}; this.mapped = false; this.art.map(parts, () => { if (this.turn === turn) this.mapped = true; }); this.prepare(); this.warm(); });
+    else { const n = this.cards.tracks.findIndex(t => t.id === o.track); if (n < 0) return Promise.reject(Error('no track ' + o.track)); this.what = { track: o.track, mode: o.mode | 0, reverse: !!o.reverse, fast: !!o.fast }; this.new = [n, this.what.mode, +this.what.reverse, +this.what.fast, 1 + Math.floor(Math.random() * 2147483645)]; this.x.start(...this.new); } }
+    this.settle(); if (!duo) this.say(o.load ? this.cards.back + this.x.wave() : this.cards.welcome[this.what.mode]); const parts = Maps.parts(this.game, this.game.id(this.cards.tracks.find(t => t.id === this.what.track).map)); this.app.profile?.begin?.({ ...this.what, ...(o.load || duo?.carried) && { load: true } }); const tune = this.cards.tracks.find(t => t.id === this.what.track).music; if (tune) this.app.sound?.music?.(tune);
+    return new Promise(done => { this.opening = done; this.art ||= this.newArt(this.scale()); this.field ||= new Field(this.game, this.pen, this.art); const turn = this.turn = {}; this.mapped = false; this.art.map(parts, () => { if (this.turn === turn) this.mapped = true; }); this.prepare(); this.warm(); }).then(() => duo?.begin());
   }
   /** An extra for this game only, paid for before its first round. */
   hire(id) { this.finish(); this.hired.add(id); this.x.rent(this.r.name(id)); this.step(true); this.kept(); }
   /** An extra was switched before the first round: the game begins anew, for its money may be another. */
   anew() { this.finish(); for (const e of this.cards.extras) this.x.premium(this.r.name(e.id), +this.app.profile.extraOn(e.id)); this.x.start(...this.new); for (const id of this.hired) this.x.rent(this.r.name(id)); this.step(true); this.kept(); }
-  welcome() { this.say(this.cards.welcome[this.what.mode]); }
+  welcome() { if (this.duo) return this.duo.welcome(); this.say(this.cards.welcome[this.what.mode]); }
   /** Sandbox can send everything at once. */
   prepare() { for (const n of ['EntryMarker', 'Burst', 'tower.MortarReticle']) this.art.keep(this.game.id('assets.' + n)); this.field.prepare(this.what.mode === 3 ? undefined : this.x.wave()); }
   /** Has drawn what towers will show and shoot, before they do: in the original it is there at once. `one`: a place in the list or a name of the menu, else all that stand. */
@@ -36,13 +36,15 @@ class Match {
   newArt(k) { const a = new Art(this.game, this.pen, this.brush, k); a.token = this.tokens = (this.tokens || 0) + 1e6; return a; }
   /** Everything of the last game is put away. */
   settle() { this.on = true; this.rising = []; this.hand = null; this.chosen = -1; this.info = null; this.window = this.panel = null; this.press = null; this.aiming = false; this.fast = false; this.over = false; this.free = this.x.wave() >= Match.ROUNDS[this.what.mode]; this.before = this.r.save(); this.acc = 0; this.camo = this.regrow = false; this.power = '-'; this.kept(); this.step(true); }
-  leave() { this.begun = this.parts = 0; this.on = false; this.x.leave(); this.keep(null); this.window = this.panel = null; this.mapped = false; }
+  leave() { this.begun = this.parts = 0; this.on = false; if (this.duo) { this.duo.close(); this.duo = null; this.x.leave(); } else { this.x.leave(); this.keep(null); } this.window = this.panel = null; this.mapped = false; }
   /** The game as it stood before the running round, for a closed app and for Try Again. */
-  kept() { this.finish(); if (this.on) { const n = this.x.between_rounds() && !this.x.last_round() ? this.r.save() : null; if (n) this.before = n; this.keep(this.over && !this.before ? null : this.before); } }
+  kept() { this.finish(); if (this.duo) { if (this.on && !this.over && this.x.between_rounds()) this.before = this.r.save(); return; } if (this.on) { const n = this.x.between_rounds() && !this.x.last_round() ? this.r.save() : null; if (n) this.before = n; this.keep(this.over && !this.before ? null : this.before); } }
   keep(n) { const s = JSON.stringify(n); if (s === this.keptAs) return; this.keptAs = s; if (this.app.profile?.keepLeft) this.app.profile.keepLeft(n); else try { n ? localStorage.setItem('bloons5-native/left', s) : localStorage.removeItem('bloons5-native/left'); } catch { } }
   /** The lost round starts over: map, towers, money and lives exactly as before it. */
   again() { this.finish(); if (!this.before || !this.r.load(this.before)) return false; const free = this.free; this.settle(); this.free = free; this.close(); return true; }
   start() { this.kept(); if (!this.x.start_round()) return; this.saved = 0; this.power = String(this.x.rbe()); this.hush(); this.stale = true; }
+  /** A turned dial of the page that the rules follow: where the finger is. */
+  mouse(u, v) { if (this.duo) this.duo.point(u, v); else this.x.act_mouse(u, v); }
   sound(n) { this.app.sound?.play?.(n); }
 
   // ---- steps ----
@@ -50,21 +52,24 @@ class Match {
   /** Works on the coming picture of the rules while the last one is still on show: fast forward is three steps, and all at once they would hold up a picture. `begun`: 0 not begun, 1 on the way, 2 complete but not shown. */
   early() { const all = this.x.get_speed(); if (this.begun === 2 || !all) return; const want = Math.round(this.acc * 4 / 3 * all); while (this.begun !== 2 && this.parts < want) { this.parts++; this.begun = this.x.frame_part() ? 2 : 1; } }
   /** Brings that work to its end. Comes before everything a finger tells the rules, so that it falls between two pictures, as in the original. */
-  finish() { if (this.begun) { this.step(); this.acc -= 1; } }
+  finish() { if (this.duo) return; if (this.begun) { this.step(); this.acc -= 1; } }
   step(quiet) {
     const { x, r } = this; if (quiet) { this.finish(); const s = x.get_speed(); x.speed(0); x.frame(); x.speed(s || 1); } else { while (this.begun !== 2) this.begun = x.frame_part() ? 2 : 1; } this.begun = this.parts = 0;
     const [f, at, n] = r.rows(); if ((n + 40) * 12 > this.rows.length) this.rows = new Float32Array((n + 120) * 24); this.rows.set(f.subarray(at, at + n * 12)); this.count = n; if (!quiet) this.rising = this.rising.filter(q => ++q.at < 30); for (const [X, Y, n] of r.shown()) this.rising.push({ key: this.risen = (this.risen || 0) + 1, x: X, y: Y, text: '$' + n, at: 0 }); this.low = x.draw_shade(); this.high = x.draw_line(); this.fresh = true; this.stale = true;
     if (!quiet) { this.app.profile?.earn?.(x.xp()); for (const s of r.sounds()) this.app.sound?.cue?.(s); for (const n of r.news()) this.news(n); }
-    if (this.chosen >= 0) this.look(); this.skills = r.abilities(); if (!quiet) this.firsts(); if (this.said) { const q = this.said; q.at++; if (q.at > 342) this.said = null; if (q.at < 13 || q.at > 330) this.stale = true; }
+    if (this.chosen >= 0) this.look(); this.check(); this.skills = r.abilities(); if (!quiet && !this.duo) this.firsts(); if (this.said) { const q = this.said; q.at++; if (q.at > 342) this.said = null; if (q.at < 13 || q.at > 330) this.stale = true; }
   }
   /** What the rules say of the chosen tower; nothing when it is gone. */
-  look() { const i = this.r.find(this.chosen); this.info = i < 0 ? null : this.r.tower(i); if (!this.info) { this.chosen = -1; this.aiming = false; } this.stale = true; }
+  look() { const i = this.r.find(this.chosen); this.info = i < 0 ? null : this.known_as(this.r.tower(i)); if (!this.info) { this.chosen = -1; this.aiming = false; } this.stale = true; }
+  /** `own`: is it this player's? Of two, each gets the part of the price that they have paid. */
+  known_as(t) { if (t) { t.own = !this.duo || this.x.coop_owner(t.place) === this.duo.me; if (this.duo && t.own) t.value = this.x.coop_share(t.t, this.duo.me); } return t; }
   news(n) {
+    if (this.duo) return this.duo.news(n);
     if (n === 2) { this.prepare(); this.fast = false; if (this.tipsOn() && this.what.mode !== 5) this.say(this.cards.rounds[this.x.wave() - 1]); const won = this.r.news().includes(3); if (!won) this.kept(); }
     if (n === 1) this.fast = this.x.get_speed() > 1; if (n === 3) { this.free = true; this.kept(); if (!this.app.profile?.roundOver) this.open({ panel: 'win' }); } if (n === 4 && !this.over) { this.over = true; this.drop(); this.sound('assets.sound.GameOver'); this.open({ panel: 'gameover', round: this.x.wave() + 1 }); }
     if (n === 2) for (const w of this.app.profile?.roundOver?.({ wave: this.x.wave() - 1, rbe: this.x.rbe_over(), towers: this.towers().map(t => ({ id: t.root, spent: t.spent })), ...this.what }) || []) this.open(w); this.stale = true;
   }
-  towers() { const l = []; for (let i = 0; this.x.unsold(i) >= 0; i++) l.push(this.r.tower(i)); return l; }
+  towers() { const l = []; for (let i = 0; this.x.unsold(i) >= 0; i++) l.push(this.known_as(this.r.tower(i))); return l; }
   /** The text at the bottom of the field: it comes in 11 steps, stays for 11 seconds and goes again. */
   say(text) { this.said = text ? { text, at: 1 } : null; this.stale = true; }
   hush(now) { if (now) this.said = null; if (this.said && this.said.at < 330) this.said.at = 330; }
@@ -78,7 +83,7 @@ class Match {
   }
   /** Windows come one after the other. */
   open(w) { (this.queue ||= []).push(w); if (!this.window) this.nextWindow(); }
-  nextWindow() { const w = this.queue?.shift(); this.window = w ? { ...w, at: 0, leaving: false } : null; if (w) { this.press = null; this.drop(); const s = { win: 'assets.sound.GameWin', rankup: 'assets.sound.UnlockedStuff', towerup: 'assets.sound.TowerLevelUp' }[w.panel]; if (s) this.sound(s); if (w.panel === 'win' && (w.monkeyMoney > 0 || w.xp > 0)) w.award = `You have been awarded ${w.monkeyMoney > 0 ? `$${w.monkeyMoney} Monkey Money` : w.xp + ' XP'} for defending the Monkey Kingdom`; } this.stale = true; }
+  nextWindow() { const w = this.queue?.shift(); this.window = w ? { ...w, at: 0, leaving: false } : null; if (w) { this.press = null; if (/win$|^gameover$/.test(w.panel)) this.drop(); const s = { win: 'assets.sound.GameWin', coopwin: 'assets.sound.GameWin', rankup: 'assets.sound.UnlockedStuff', towerup: 'assets.sound.TowerLevelUp' }[w.panel]; if (s) this.sound(s); if (/win$/.test(w.panel) && (w.monkeyMoney > 0 || w.xp > 0)) w.award = `You have been awarded ${w.monkeyMoney > 0 ? `$${w.monkeyMoney} Monkey Money` : w.xp + ' XP'} for defending the Monkey Kingdom`; if (w.panel === 'coopwin') this.window.award = w.award; } this.stale = true; }
   close(then) { if (!this.window || this.window.leaving) return then?.(); this.window.leaving = true; this.window.at = 0; this.window.then = then; this.stale = true; }
 
   // ---- what is on show ----
@@ -102,8 +107,8 @@ class Match {
     if (q.when === 'tower' && !t) return null;
     switch (q.on) {
       case 'sell': return btn({ sellLabel: { text: t.sells ? 'SELL FOR $' + Math.trunc(t.value) : t.platform ? 'SELL FOR $' + Math.trunc(t.value) : "Can't Sell" } }, !!t.sells);
-      case 'aims': return t.aims ? btn(null, Match.AIMS[t.priority] !== q.tap) : null; case 'submerge': return t.dives ? btn(null, t.priority !== 4) : null; case 'flight': return t.root === 'MonkeyAce' && t.flight >= 0 ? btn(null, Match.FLIGHT[t.flight] !== q.tap) : null;
-      case 'bank': return /^(MonkeyBank|BananaInvestmentsAdvisory)$/.test(t.def) ? btn({ balance_txt: { text: '$' + Math.max(0, t.bank) } }) : null; case 'types': if (t.root !== 'DartlingGun' || !this.app.profile || !this.fixes()) return null; return q.tap ? btn(null, (t.system === 2) !== (q.tap === 'targetFixed')) : this.only(id, q.show);
+      /* Of the ally's tower only what is set is on show. */ case 'aims': return t.aims && (t.own || Match.AIMS[t.priority] === q.tap) ? btn(null, Match.AIMS[t.priority] !== q.tap) : null; case 'submerge': return t.dives && (t.own || t.priority === 4) ? btn(null, t.priority !== 4) : null; case 'flight': return t.root === 'MonkeyAce' && t.flight >= 0 && (t.own || Match.FLIGHT[t.flight] === q.tap) ? btn(null, Match.FLIGHT[t.flight] !== q.tap) : null;
+      case 'bank': return /^(MonkeyBank|BananaInvestmentsAdvisory)$/.test(t.def) ? btn({ balance_txt: { text: '$' + Math.max(0, t.bank) } }) : null; case 'types': if (t.root !== 'DartlingGun' || !this.app.profile || !this.fixes() || !t.own) return null; return q.tap ? btn(null, (t.system === 2) !== (q.tap === 'targetFixed')) : this.only(id, q.show);
       case 'upgrades': return this.upgrades(+q.tap.at(-1) - 1);
     }
     if (name === 'cash_btn' || name === 'health_btn') return this.only(id, q.show, { label_txt: { text: sandbox ? '-' : String(name === 'cash_btn' ? Math.trunc(x.cash()) : x.health()) } });
@@ -112,7 +117,7 @@ class Match {
     return q.tap ? btn() : this.only(id, q.show);
   }
   xpShare() { const p = this.app.profile; return p?.nextXp ? (p.xp - p.levelXp()) / Math.max(1, p.nextXp() - p.levelXp()) : 0; }
-  canSave() { return this.what.mode < 3 && !!this.x.between_rounds() && !this.free && !this.x.last_round(); }
+  canSave() { return !this.duo && this.what.mode < 3 && !!this.x.between_rounds() && !this.free && !this.x.last_round(); }
   soundOn() { return this.app.profile?.sound ?? true; } musicOn() { return this.app.profile?.music ?? true; } tipsOn() { return this.app.profile?.tips ?? true; }
   fixes() { const s = this.app.profile?.specialty?.(); return s?.id === 'DartlingGun' && s.tier >= 3; }
   /** One of the two ways of upgrades, as TowerSelectedState.constructUpgrade sets it up. */
@@ -157,6 +162,7 @@ class Match {
   }
   /** What a window shows (InGameMenu.showPanel): its clip, its outline, its state and its buttons, in the clip's units. */
   pane(w) {
+    const two = this.duo?.pane(w); if (two) return two;
     const btn = tap => ({ frame: this.lit(tap, true, 9) }), gone = { hide: true }, mode = this.what.mode;
     if (w.panel === 'quit') return { path: 'quitConfirm_mc', box: [119, 145, 594, 371], show: { frame: 1, kids: { msg_txt: { text: w.message }, yes_btn: btn('yes'), no_btn: btn('no') } }, buttons: { yes: [374, 286, 520, 343], no: [184, 286, 330, 343] } };
     if (w.panel === 'gameover') return { path: 'gameOver_mc', box: [127, 83, 605, 441], show: { frame: this.free || mode > 2 ? { 4: 6, 5: 11 }[mode] || 16 : 1, kids: { waveNum_txt: { text: String(w.round) }, back_btn: btn('menu'), tryAgain_btn: btn('again'), leaderboard_btn: gone, continue_btn: gone, advert_mc: gone } }, buttons: { menu: [147, 336, 245, 422], again: [454, 336, 580, 422] } };
@@ -165,6 +171,9 @@ class Match {
     if (w.panel === 'towerup') return { path: 'towerUp_mc', box: [116, 39, 594, 435], show: { frame: 1, kids: { towerName_txt: { text: w.tower }, upgradeName_txt: { text: w.upgrade }, description_txt: { text: w.description || '' }, holder_mc: this.icon(w.pic), towerHolder_mc: this.icon(w.side), continue_btn: btn('ok') } }, buttons: { ok: [303, 352, 394, 417] } };
     const gift = w.award && !w.taken; return { path: 'win_mc', box: [120, 62, 598, 420], show: { frame: 1, kids: { inner: { frame: gift ? 1 : 20, kids: { back_btn: btn('menu'), continue_btn: btn('on'), another_btn: btn('other'), ok_btn: btn('ok'), share_btn: gone, medal_mc: { frame: 1 + Math.min(2, mode) } } }, award: { text: gift ? w.award : '' }, diff_txt: { text: Match.MODES[mode] } } }, buttons: gift ? { ok: [433, 339, 524, 404] } : { menu: [147, 291, 236, 368], other: [229, 291, 387, 368], on: [379, 291, 573, 368] } };
   }
+
+  /** Outline of a window's button, in the window's units; `path` may lead into a clip within it, whose `frame` counts. */
+  outline(path, name, frame = 1) { const [first, ...rest] = path.split('.'); let id = this.id('panel_mc.' + first), m = [1, 0, 0, 1, 0, 0]; for (const n of rest) { const c = this.game.part(id).frames[0].find(c => c.name === n); m = Stage.mul(m, Stage.units(c.m)); id = c.id; } const c = this.game.part(id).frames[frame - 1].find(c => c.name === name); return this.stage.visible(c.id, {}, Stage.mul(m, Stage.units(c.m))); }
 
   // ---- the size of the screen ----
   /** `free`: edges the phone keeps, in points. */
@@ -177,16 +186,16 @@ class Match {
   scrap(a) { this.pen.ends(a.own); this.pen.ends(a.own + 1); a.leave(); for (const l of [a.pics, a.rims]) for (const p of l.values()) { a.drop(p); p.state = 4; } a.mapOf = null; }
   /** Are the new pictures ready for all that is on the field now? */
   swapped() { const a = this.swap; if (!a || !a.mapped) return; let missing = 0; for (let i = 0, o = 0; i < this.count; i++, o += 12) { const id = this.rows[o]; if (!id || id === 0xffffff || a.now5.parts.some(p => p.id === id) || this.field.ground(id)) continue; const p = a.pic(id, this.rows[o + 1]); if (p.state < 2) { missing++; a.want(p, 1); } } if (missing) return; const old = this.art; this.art = a; this.field.art = a; this.swap = null; this.field.stale = true; this.pen.version++; this.prepare(); this.warm(); this.scrap(old); }
-  lost() { this.pen.build(); this.art?.lost(); if (this.swap) { this.swap.lost(); } this.board.lost(); this.dim = null; this.wood = null; this.woods = null; this.stale = true; if (this.field) this.field.stale = true; }
+  lost() { this.pen.build(); this.art?.lost(); if (this.swap) { this.swap.lost(); } this.board.lost(); this.dim = this.markSheets = null; this.wood = null; this.woods = null; this.stale = true; if (this.field) this.field.stale = true; }
 
   // ---- a picture ----
   draw(now) {
-    const dt = Math.min(.1, (now - (this.last || now)) / 1000), { pen, brush, board } = this; this.last = now; this.now = now / 1000; brush.take(this.opening ? 12 : 2); if (!this.on || !this.mapped) return this.waits(); this.acc += dt * 30; let n = 0;
-    while (this.acc >= 1) { this.acc--; if (n++ > 3) { this.acc = 0; break; } if (this.window) { this.window.at++; if (this.window.leaving && this.window.at > 14) { const t = this.window.then; this.nextWindow(); t?.(); if (!this.on) return; } this.stale = true; } if (!this.held()) this.step(); } if (!this.held() && this.on) this.early();
+    const dt = Math.min(.1, (now - (this.last || now)) / 1000), { pen, brush, board } = this; this.last = now; this.now = now / 1000; brush.take(this.opening ? 12 : 2); if (!this.on || !this.mapped) return this.waits(); this.acc += dt * 30; let n = 0; const { duo } = this; if (duo && !this.opening) { duo.advance(now); if (!this.on || this.duo !== duo) return; duo.settled(); }
+    while (this.acc >= 1) { this.acc--; if (n++ > 3) { this.acc = 0; break; } if (this.window) { this.window.at++; if (this.window.leaving && this.window.at > 14) { const t = this.window.then; this.nextWindow(); t?.(); if (!this.on) return; } this.stale = true; } if (duo) duo.tick(); else if (!this.held()) this.step(); } if (duo) duo.early(); else if (!this.held() && this.on) this.early();
     this.swapped(); this.lift(); if (this.saved && this.now - this.saved > 1.6) { this.saved = 0; this.stale = true; }
-    if (this.stale || this.board.version !== this.seen) { this.stale = false; this.taps = []; const out = this.scene(this.place, this.taps); this.bubble(out); this.tooltip(out); if (this.window) { this.taps = []; this.above = []; this.windowScene(this.above, this.taps); } else this.above = null; board.want(out, this.fit); this.fit = false; this.top ||= new Board(this.game, pen, brush); this.top.looks = board.looks; if (this.above) this.top.want(this.above, true); this.seen = this.board.version; }
+    if (this.stale || this.board.version !== this.seen) { this.stale = false; this.taps = []; const out = this.scene(this.place, this.taps); duo?.taps(this.taps); this.bubble(out); this.tooltip(out); if (this.window) { this.taps = []; this.above = []; this.windowScene(this.above, this.taps); } else this.above = null; board.want(out, this.fit); this.fit = false; this.top ||= new Board(this.game, pen, brush); this.top.looks = board.looks; if (this.above) this.top.want(this.above, true); this.seen = this.board.version; }
     if (this.opening && !this.ready()) return; if (this.opening) { const o = this.opening; this.opening = null; this.acc = 0; o(); }
-    const [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, L = Math.round(fx * d), T = Math.round(fy * d); this.art.now = this.now; pen.begin(L, T, k, this.held() && !this.window ? 1 : Math.max(0, Math.min(1, this.acc))); this.ground(); pen.place({ x: 0, y: 0, k: 1 }); pen.clip(0, 0, 700, 520); const [count, ring] = this.extra(); this.field.chosen = this.info ? this.rim() : 0; this.field.draw(this.rows, 0, count, this.fresh || this.moved, ring); this.fresh = this.moved = false; this.rise(); pen.clip(); board.draw(this.now);
+    const [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, L = Math.round(fx * d), T = Math.round(fy * d); this.art.now = this.now; pen.begin(L, T, k, this.held() && !this.window ? 1 : duo ? duo.pass : Math.max(0, Math.min(1, this.acc))); this.ground(); pen.place({ x: 0, y: 0, k: 1 }); pen.clip(0, 0, 700, 520); const [count, ring] = this.extra(); this.field.chosen = this.info ? this.rim() : 0; this.field.draw(this.rows, 0, count, this.fresh || this.moved, ring); this.fresh = this.moved = false; this.rise(); duo?.draw(); pen.clip(); board.draw(this.now); duo?.above(); this.drawChoices();
     if (this.window) { const a = .5 * (this.window.leaving ? 1 - Math.min(1, this.window.at / 14) : Math.min(1, this.window.at / 14)); this.dim ||= pen.sheet({ width: 1, height: 1, data: new Uint8Array([0, 0, 0, 255]) }); pen.place(null); pen.lay(this.dim, 0, 0, pen.canvas.width, pen.canvas.height, a); this.top.draw(this.now); } pen.flush(); this.pictures = (this.pictures || 0) + 1;
     if (now - (this.tidied || 0) > 5000) { this.tidied = now; board.tidy(); this.art.hold(this.needs()); this.art.tidy(Match.ROOM, 20); this.ahead(); } this.art.few();
   }
@@ -194,7 +203,7 @@ class Match {
   /** Can the first picture be shown as a whole? */
   ready() { return this.mapped && this.board.ready && this.woods?.has(this.place.size.join()) || !this.wants(); }
   wants() { this.ground(true); return true; }
-  held() { return !!this.window; }
+  held() { return !!this.window && !this.duo; }
   /** The other way of holding the phone is drawn while there is time, so that turning it costs nothing. */
   ahead() { if (this.board.next || this.window) return; for (const o of this.scene(this.other)) o.look.used = this.now; this.plank(this.other); }
   /** The original's planks behind everything around the field. */
@@ -214,13 +223,14 @@ class Match {
   /** What lies on the field besides the rules' own list: the tower in hand and a mortar's aim. Gives the number of rows and the range circle. */
   extra() {
     let n = this.count; const f = this.rows, add = (pic, frame, x, y, a, how = 0) => { f.set([pic, frame, x, y, x, y, a, how, 0, 1, 1, 0], n++ * 12); }, { hand: h, info: t } = this;
+    for (const g of this.duo?.ghosts || []) for (const id of Match.HANDS[g.def.id]?.map(n => this.game.id(n)) || [g.def.display]) add(id, 0, g.x, g.y, g.turn);
     if (h && h.seen) { const [x, y] = h.at; for (const id of Match.HANDS[h.def.id]?.map(n => this.game.id(n)) || [h.def.display]) add(id, 0, x, y, h.turn); const bad = !h.ok; return [n, { x, y, r: h.def.range >= 1000 ? 50 : h.def.range, bad, low: this.low, high: this.high }]; }
-    if (t) { if (t.system === 2 || t.system < 0 && t.system0 === 2) { const c = Number.isNaN(t.crossX) ? [t.x, t.y] : [t.crossX, t.crossY], fr = t.root === 'DartlingGun' ? 2 : 0; add(this.reticle, fr, ...c, 0); if (this.aiming && this.aim) add(this.reticle, fr, ...this.aim, 0); } return [n, { x: t.x, y: t.y, r: t.range, bad: false, low: this.low, high: this.high }]; } return [n, null];
+    if (t) { if (t.own && (t.system === 2 || t.system < 0 && t.system0 === 2)) { const c = Number.isNaN(t.crossX) ? [t.x, t.y] : [t.crossX, t.crossY], fr = t.root === 'DartlingGun' ? 2 : 0; add(this.reticle, fr, ...c, 0); if (this.aiming && this.aim) add(this.reticle, fr, ...this.aim, 0); } return [n, { x: t.x, y: t.y, r: t.range, bad: false, low: this.low, high: this.high }]; } return [n, null];
   }
 
   /** assets.ui.PopCash: collected money rises from its place, 60 units in 30 pictures, over everything on the field. */
   rise() {
-    if (!this.rising.length) return; const id = this.game.id('assets.ui.PopCash'), [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, b = this.tags ||= new Board(this.game, this.pen, this.brush); b.looks = this.board.looks; const part = this.held() ? 1 : Math.min(1, this.acc);
+    if (!this.rising.length) return; const id = this.game.id('assets.ui.PopCash'), [fx, fy, fk] = this.place.field, d = this.dpr, k = fk * d, b = this.tags ||= new Board(this.game, this.pen, this.brush); b.looks = this.board.looks; const part = this.duo ? this.duo.pass : this.held() ? 1 : Math.min(1, this.acc);
     b.want(this.rising.map(q => ({ key: q.key, look: b.look(id, { kids: { label: { text: q.text } } }, k), x: fx * d + q.x * k, y: fy * d + (q.y - 2.07 * Math.max(0, q.at - 2 + part)) * k })), true); b.old.clear(); b.draw(this.now);
   }
   /** The text of a round, fading and rising as mc.tips_mc. */
@@ -238,37 +248,35 @@ class Match {
     if (tap === 'sell' && t && !t.sells) return `Can not sell the ${t.label} until all towers on top of it are removed or sold`; return { play: this.x.between_rounds() ? null : 'Fast Forward' }[tap] || null;
   }
   tooltip(out) {
-    const p = this.press, text = p && p.tap && p.inside && !this.window && !(this.hand && this.hand.seen) ? this.words(p.tap) : null; if (!text) return; const id = this.game.id('assets.ui.Tooltip'), label = Board.find(this.game, id, 'label'), html = `<b>${text}</b>`, F = Object.assign(this.stage.field(label), { rich: true }), l = this.stage.lay(F, html), w = Math.max(...l.lines.map(q => q.w)) / 20 + 17, h = l.h / 20 + 17, [fx, fy, fk] = this.place.field, k = Math.min(1.25, this.place.size[0] / 352), R = fx + 700 * fk - 5, D = fy + 520 * fk - 5;
+    const p = this.press, text = p && p.tap && p.inside && !this.window ? this.words(p.tap) : null; if (!text) return; const id = this.game.id('assets.ui.Tooltip'), label = Board.find(this.game, id, 'label'), html = `<b>${text}</b>`, F = Object.assign(this.stage.field(label), { rich: true }), l = this.stage.lay(F, html), w = Math.max(...l.lines.map(q => q.w)) / 20 + 17, h = l.h / 20 + 17, [fx, fy, fk] = this.place.field, k = Math.min(1.25, this.place.size[0] / 352), R = fx + 700 * fk - 5, D = fy + 520 * fk - 5;
     const X = Math.max(fx + 5, Math.min(R - w * k, p.x - w * k)), Y = Math.max(fy + 5, Math.min(D - h * k, p.y - h * k)); out.push({ key: 'tip', look: this.board.look(id, { frame: 1, kids: { bg: { sx: w / 104, sy: h / 38 }, label: { text: html } } }, k * this.dpr, [-4, -4, w + 6, h + 6], { id: label, html: true, width: (F.box[1] - F.box[0]) / 20 }), x: Math.round(X * this.dpr), y: Math.round(Y * this.dpr) });
   }
 
   // ---- what is done ----
   /** Takes a tower (or an agent) into the hand. */
-  take(def, cost, agent = null) { this.finish(); this.unchoose(); this.hand = { id: def.id, def, cost, agent, turn: this.x.pick(this.r.name(def.id)), at: null, seen: false, ok: false }; this.warm(def.id); this.stale = true; }
+  take(def, cost, agent = null) { this.finish(); this.unchoose(); this.hand = { id: def.id, def, cost, agent, turn: this.duo ? this.duo.turn(def.id) : this.x.pick(this.r.name(def.id)), at: null, seen: false, ok: false }; this.warm(def.id); this.stale = true; }
   drop() { this.hand = null; this.moved = this.stale = true; }
-  /** The tower in hand stands at x, y on the field now. */
-  carry(x, y) { const h = this.hand; if (!h) return; h.at = [x, y]; h.seen = x >= 0 && y >= 0 && x <= 700 && y <= 520; h.ok = h.seen && this.affords(h) && !!this.x.can_place(this.r.name(h.id), x, y); this.moved = true; this.stale = true; }
   affords(h) { if (h.agent) return true; return this.x.spare(this.r.name(h.id)) > 0 || this.x.price(this.r.name(h.id), h.cost) <= this.x.cash(); }
   put() {
     this.finish();
-    const h = this.hand; if (!h?.seen || !h.ok) return false; const [x, y] = h.at; if (h.agent) { if (!this.x.act_use(this.r.name(h.agent.id), x, y, +h.agent.pro)) return false; this.spend(h.agent); this.drop(); this.step(true); const n = this.towersCount() - 1; if (n >= 0) this.choose(this.x.unsold(n)); return true; }
-    const t = this.x.place(this.r.name(h.id), h.cost, x, y, h.turn); if (t < 0) return false; const small = h.id === 'RoadSpikes' || h.id === 'ExplodingPineapple'; if (small && this.x.allowed(this.r.name(h.id)) && this.affords(h)) { h.turn = this.x.pick(this.r.name(h.id)); h.seen = false; this.moved = true; } else this.drop(); this.step(true); if (!small) this.choose(t); if (h.id === 'BananaFarm' && !(this.known ||= new Set()).has(10)) this.explain(10); return true;
+    const h = this.hand; if (!h?.seen || !h.ok) return false; if (this.duo) return this.duo.put(h); const [x, y] = h.at; if (h.agent) { if (!this.x.act_use(this.r.name(h.agent.id), x, y, +h.agent.pro)) return false; this.spend(h.agent); this.drop(); this.step(true); const n = this.towersCount() - 1; if (n >= 0) this.choose(this.x.unsold(n)); return true; }
+    const t = this.x.place(this.r.name(h.id), h.cost, x, y, h.turn); if (t < 0) return false; const small = h.id === 'RoadSpikes' || h.id === 'ExplodingPineapple'; if (small && this.x.allowed(this.r.name(h.id)) && this.affords(h)) { h.turn = this.x.pick(this.r.name(h.id)); this.moved = true; } else this.drop(); this.step(true); if (!small) this.choose(t); if (h.id === 'BananaFarm' && !(this.known ||= new Set()).has(10)) this.explain(10); return true;
   }
   towersCount() { let i = 0; while (this.x.unsold(i) >= 0) i++; return i; }
   spend(a) { const p = this.app.profile; if (p?.consume) { const text = p.consume(a.id); if (text) this.open({ panel: 'event', text, pic: a.pic }); } else this.stock[a.id] = a.count - 1; }
-  choose(t) { this.chosen = t; this.look(); if (this.info) { this.aiming = this.info.system === 2 || this.info.system < 0 && this.info.system0 === 2; this.aim = null; this.sound('assets.sounds.Select'); this.warm(this.info.place, 1); } this.moved = true; }
+  choose(t) { this.chosen = t; this.look(); if (this.info) { this.aiming = this.info.own && (this.info.system === 2 || this.info.system < 0 && this.info.system0 === 2); this.aim = null; this.sound('assets.sounds.Select'); this.warm(this.info.place, 1); } this.moved = true; }
   unchoose() { this.chosen = -1; this.info = null; this.aiming = false; this.moved = this.stale = true; }
   /** The nearest tower within 50 units; spikes, pineapples and platforms with something on them are passed by. */
-  towerAt(x, y) { let best = -1, near = 2500; for (const t of this.towers()) { if (!t || t.root === 'RoadSpikes' || t.root === 'ExplodingPineapple') continue; const d = (t.x - x) ** 2 + (t.y - y) ** 2; if (d < near) { near = d; best = t.t; } } return best; }
+  towerAt(x, y) { let best = -1, near = 50; for (const t of this.towers()) { if (!t || t.root === 'RoadSpikes' || t.root === 'ExplodingPineapple') continue; const d = Math.hypot(t.x - x, t.y - y) + (this.duo ? this.duo.nearer(t) : 0); if (d < near) { near = d; best = t.t; } } return best; }
   /** A button. */
   act(tap) {
-    this.finish(); const { x, info: t } = this, n = +/\d*$/.exec(tap)[0], i = t ? t.place : -1; this.stale = true; if (this.window) return this.answer(tap); let good = true;
+    this.finish(); const { x, info: t } = this, n = +/\d*$/.exec(tap)[0], i = t ? t.place : -1; this.stale = true; if (this.window) return this.answer(tap); if (this.duo?.act(tap)) return; let good = true;
     if (/^agent/.test(tap)) { const a = this.agentList()[n]; if (a.count < 1 || !this.agentOpen(a)) good = false; else if (a.tower) this.take(a.tower, 0, a); else if (x.act_use(this.r.name(a.id), 0, 0, +a.pro)) { this.spend(a); } }
     else if (/^skill/.test(tap)) { const o = this.kinds()[n]; good = !!o && o.run < 0 && !!x.act_ability(o.place, o.n); } else if (/^send/.test(tap)) x.send(n, +this.regrow, +this.camo);
     else if (/^upgrade/.test(tap)) { good = !!t && this.open1?.[tap] && x.upgrade(t.t, n - 1) === 0; if (good) { this.sound('assets.sounds.Upgrade'); this.warm(this.info.place); this.step(true); this.look(); if (this.info) this.warm(this.info.place, 1); } return; }
     else switch (tap) {
       case 'play': if (x.between_rounds() && this.what.mode !== 3) { this.start(); break; } this.fast = !this.fast; x.speed(this.fast ? 3 : 1); break;
-      case 'cancel': this.drop(); break; case 'home': this.open({ panel: 'quit', message: 'Are you sure you want to quit?\nIf you quit, the bloons win!' }); break; case 'sell': good = !!t?.sells; if (good) { x.sell(t.t); this.unchoose(); this.step(true); } break;
+      case 'cancel': case 'put_no': this.drop(); break; case 'put_yes': if (this.put()) return; good = false; break; case 'home': this.open({ panel: 'quit', message: 'Are you sure you want to quit?\nIf you quit, the bloons win!' }); break; case 'sell': good = !!t?.sells; if (good) { x.sell(t.t); this.unchoose(); this.step(true); } break;
       case 'first': case 'last': case 'close': case 'strong': case 'submerge': { const p = Match.AIMS.indexOf(tap); good = t.priority !== p; if (good) { x.act_target(i, p); this.look(); } break; } case 'circle_btn': case 'vert_btn': case 'horiz_btn': x.act_path(i, Match.FLIGHT.indexOf(tap)); this.look(); break;
       case 'bank': x.act_collect(i); this.look(); break; case 'targetMouse': case 'targetFixed': x.act_fixed(i, tap === 'targetFixed' ? 2 : 1); this.look(); this.aiming = tap === 'targetFixed'; break; case 'camo_mc': this.camo = !this.camo; break; case 'regen_mc': this.regrow = !this.regrow; break;
       case 'save': if (!this.canSave()) good = false; else { this.kept(); this.app.profile?.keep?.(this.before); this.saved = this.now; } break; case 'sound': this.app.sound?.toggle?.(); break; case 'music': this.app.sound?.toggleMusic?.(); break; case 'tips': if (this.app.profile) this.app.profile.tips = !this.tipsOn(); break;
@@ -277,8 +285,8 @@ class Match {
   }
   /** A button of a window. */
   answer(tap) {
-    this.sound('assets.sounds.Select'); const home = where => { this.leave(); this.app.menus ? this.app.menus.home(where) : this.app.play({ ...this.what }); };
-    if (tap === 'on') this.explain(11); if (tap === 'no' || tap === 'on') this.close(); else if (tap === 'yes' || tap === 'menu') this.close(() => home()); else if (tap === 'other') this.close(() => home('tracks')); else if (tap === 'ok') { if (this.window.panel === 'win') { this.window.taken = true; this.stale = true; } else this.close(); } else if (tap === 'again') this.again();
+    this.sound('assets.sounds.Select'); if (this.duo?.answer(tap)) return; const home = where => { this.leave(); this.app.menus ? this.app.menus.home(where) : this.app.play({ ...this.what }); };
+    if (tap === 'on') this.explain(11); if (tap === 'no' || tap === 'on') this.close(); else if (tap === 'yes' || tap === 'menu') this.close(() => home()); else if (tap === 'other') this.close(() => home('tracks')); else if (tap === 'ok') { if (/win$/.test(this.window.panel)) { this.window.taken = true; this.stale = true; } else this.close(); } else if (tap === 'again') this.again();
   }
 }
 /** Bytes of pictures at which the longest unseen ones are given back. */
